@@ -1,3 +1,4 @@
+# encoding: utf-8
 # Reduce the parse tree of a SQL statement (parsed by IslandSQL) to a Graphviz chart with
 # - the used tables / views / inline views / CTEs as frames, grouped by query block
 # - the attributes used in conditions as rows of these frames, together with their filter conditions

@@ -163,7 +163,8 @@ class SqlTextExpander
   # Oracle maintained views may have no Text but only Text_VC, which is truncated at 4000 characters
   # @return [String] the view text or nil if not available
   def view_text(owner, view_name)
-    view = PanoramaConnection.sql_select_first_row ["SELECT Text, Text_VC, Text_Length FROM DBA_Views WHERE Owner = ? AND View_Name = ?", owner, view_name]
+    text_vc = PanoramaConnection.db_version >= '12.1' ? 'Text_VC' : 'NULL Text_VC'  # Text_VC exists since 12.1
+    view = PanoramaConnection.sql_select_first_row ["SELECT Text, #{text_vc}, Text_Length FROM DBA_Views WHERE Owner = ? AND View_Name = ?", owner, view_name]
     return nil if view.nil?
     return view['text'] unless view['text'].nil? || view['text'].empty?
     return view['text_vc'] if view['text_length'] && view['text_length'] <= 4000  # Text_VC is complete

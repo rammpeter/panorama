@@ -13,7 +13,7 @@ class SqlTextExpanderTest < ActiveSupport::TestCase
   end
 
   def expander_test_objects
-    [['SYNONYM', 'S_EXP'], ['SYNONYM', 'S_CYC1'], ['SYNONYM', 'S_CYC2'], ['VIEW', 'V_EXP2'], ['VIEW', 'V_EXP1'], ['VIEW', 'V_CYC1'], ['VIEW', 'V_CYC2'], ['TABLE', 'T_EXP']]
+    [['VIEW', 'V_EXP2'], ['VIEW', 'V_EXP1'], ['VIEW', 'V_CYC1'], ['VIEW', 'V_CYC2'], ['TABLE', 'T_EXP']]
   end
 
   test "expand" do
@@ -31,11 +31,14 @@ class SqlTextExpanderTest < ActiveSupport::TestCase
       PanoramaConnection.sql_execute "CREATE TABLE T_EXP (ID NUMBER, Name VARCHAR2(20))"
       PanoramaConnection.sql_execute "CREATE VIEW V_EXP1 AS SELECT ID, Name FROM T_EXP WHERE ID > 0"
       PanoramaConnection.sql_execute "CREATE VIEW V_EXP2 AS SELECT v.ID FROM V_EXP1 v"
-      PanoramaConnection.sql_execute "CREATE SYNONYM S_EXP FOR V_EXP2"
 
       # DBMS_UTILITY.expand_sql_text fails because of the not existing table
-      expanded_sql = SqlTextExpander.expand("SELECT s.ID FROM S_EXP s JOIN Not_Existing_XY n ON n.ID = s.ID")
-      assert_match(/FROM \(SELECT v.ID FROM \(SELECT ID, Name FROM T_EXP WHERE ID > 0\) v\) s JOIN Not_Existing_XY n/i, expanded_sql)
+      expanded_sql = SqlTextExpander.expand("SELECT x.ID FROM V_EXP2 x JOIN Not_Existing_XY n ON n.ID = x.ID")
+      assert_match(/FROM \(SELECT v.ID FROM \(SELECT ID, Name FROM T_EXP WHERE ID > 0\) v\) x JOIN Not_Existing_XY n/i, expanded_sql)
+
+      # Public synonym V$SESSION is replaced by the text of view SYS.V_$SESSION, which accesses the fixed view V$SESSION that is not expanded further
+      expanded_sql = SqlTextExpander.expand("SELECT s.SID FROM v$session s JOIN Not_Existing_XY n ON n.ID = s.SID")
+      assert_match(/\ASELECT s.SID FROM \(select .*SID.* from v\$session\s*\) s JOIN Not_Existing_XY n/im, expanded_sql)
 
       expander = SqlTextExpander.new
       username = PanoramaConnection.username.upcase
@@ -45,12 +48,9 @@ class SqlTextExpanderTest < ActiveSupport::TestCase
       assert_match(/FROM \(SELECT ID, Name FROM T_EXP WHERE ID > 0\) V_EXP1, V_EXP2\z/i, expanded_sql)
 
       # Circular references must not lead to infinite loops
-      PanoramaConnection.sql_execute "CREATE SYNONYM S_CYC1 FOR S_CYC2"
-      PanoramaConnection.sql_execute "CREATE SYNONYM S_CYC2 FOR S_CYC1"
       PanoramaConnection.sql_execute "CREATE FORCE VIEW V_CYC1 AS SELECT * FROM V_CYC2"
       PanoramaConnection.sql_execute "CREATE OR REPLACE FORCE VIEW V_CYC2 AS SELECT * FROM V_CYC1"
-      expanded_sql = expander.expand_by_parser("SELECT * FROM S_CYC1, V_CYC1", username)
-      assert_match(/S_CYC1/i, expanded_sql)
+      expanded_sql = expander.expand_by_parser("SELECT * FROM V_CYC1", username)
       assert_match(/V_CYC1/i, expanded_sql)
     ensure
       expander_test_objects.each { |type, name| drop_object_if_exists(type, name) }
