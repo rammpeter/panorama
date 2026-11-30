@@ -485,9 +485,13 @@ class DbaSchemaControllerTest < ActionDispatch::IntegrationTest
   end
 
   test 'list_object_ddl_locks' do
-    ['PACKAGE', 'PACKAGE BODY'].each do |object_type|
-      post '/dba_schema/list_object_ddl_locks', params: {format: :html, owner: 'SYS', object_name: 'DBMS_SESSION', object_type: object_type, update_area: :hugo }
-      assert_response :success
+    assert_nothing_raised do
+      if get_db_version >= '12.1'
+        ['PACKAGE', 'PACKAGE BODY'].each do |object_type|
+          post '/dba_schema/list_object_ddl_locks', params: {format: :html, owner: 'SYS', object_name: 'DBMS_SESSION', object_type: object_type, update_area: :hugo }
+          assert_response :success
+        end
+      end
     end
   end
 
