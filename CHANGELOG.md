@@ -1,6 +1,7 @@
 # Change log of Panorama for Oracle
 
-## next release
+## 2.19.30
+- 2026-12-01 Show join graph for SQLs with expansion of views and subqueries
 - 2026-11-26 Show sessions with initialzed state for packages
 
 ## 2.19.28

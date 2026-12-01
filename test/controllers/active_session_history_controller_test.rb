@@ -21,7 +21,13 @@ class ActiveSessionHistoryControllerTest < ActionController::TestCase
 
       # Find an SQL which remains in SGA
       if !defined? @@hist_sql_id
-        @@hist_sql_id = sql_select_one "SELECT SQL_ID FROM v$sql WHERE SQL_Text LIKE '%OBJ$%' AND Object_Status = 'VALID' ORDER BY Executions DESC"
+        @@hist_sql_id = sql_select_one "\
+          SELECT s.SQL_ID
+          FROM   v$sql s
+          WHERE  s.SQL_Text LIKE '%OBJ$%'
+          AND    s.Object_Status = 'VALID'
+          AND    EXISTS (SELECT 1 FROM v$SQL_Plan p WHERE p.SQL_ID = s.SQL_ID AND p.Child_Number = s.Child_Number AND p.Plan_Hash_Value = s.Plan_Hash_Value)
+          ORDER BY s.Executions DESC"
       end
     }
   end
