@@ -461,6 +461,7 @@ partition ID = #{rec.partition_id}"         if rec.partition_id}
   # @param cpu_cost_native [Float] The CPU cost as reported by the V$SQL_PLAN view
   # @return [Float] The CPU cost as factor compared to the effort of a single block read
   def calc_cpu_cost_from_plan(cpu_cost_native)
+    return nil if PanoramaConnection.sysstat_cpuspeed.nil? || PanoramaConnection.sysstat_sreadtim.nil? # System statistics not available
     cpu_cost_native / (PanoramaConnection.sysstat_cpuspeed * 1000 * PanoramaConnection.sysstat_sreadtim).to_f
   end
 
@@ -468,6 +469,7 @@ partition ID = #{rec.partition_id}"         if rec.partition_id}
   # @param cpu_cost_native [Float] The CPU cost as reported by the V$SQL_PLAN view
   # @return [Float] The estimated CPU time in seconds
   def estimated_cpu_time_from_plan(cpu_cost_native)
+    return nil if PanoramaConnection.sysstat_cpuspeed.nil?                      # System statistics not available
     cpu_cost_native / (PanoramaConnection.sysstat_cpuspeed * 1000000).to_f
   end
 
