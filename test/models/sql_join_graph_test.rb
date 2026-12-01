@@ -107,6 +107,24 @@ class SqlJoinGraphTest < ActiveSupport::TestCase
     assert node_label(dot, 'client')['>name&#160;&#160;<FONT COLOR="#1f4e9c">LIKE &#39;A%&#39;</FONT>'], 'Filter in WITH clause'
   end
 
+  test "branches of set operations grouped in common frame" do
+    dot = SqlJoinGraph.build("
+      WITH w AS (SELECT a FROM t5 UNION SELECT a FROM t6)
+      SELECT * FROM (SELECT a FROM t1 UNION ALL SELECT b FROM t2 MINUS (SELECT c FROM t3 INTERSECT SELECT d FROM t4)) v, w
+      WHERE v.a = w.a AND v.a IN (SELECT x FROM t7 UNION ALL SELECT y FROM t8)")[:dot]
+    assert dot['label=<<B>WITH w</B><BR/>UNION>'],                      'Frame for set operation in WITH clause'
+    assert dot['label=<<B>Inline view v</B><BR/>UNION ALL / MINUS>'],   'Frame for set operation in inline view with mixed operators'
+    assert dot['label=<<B>Branch 2: UNION ALL</B>>'],                   'Operator at branch for mixed operators'
+    assert dot['label=<<B>Branch 3: MINUS</B><BR/>INTERSECT>'],         'Nested frame for set operation in parentheses'
+    assert dot['label=<<B>Subquery in WHERE</B><BR/>UNION ALL>'],       'Frame for set operation in subquery'
+    assert dot['label=<<B>Branch 2</B>>'],                              'No operator at branch for UNION only'
+    assert !dot['set operation branch'],                                'Branches are numbered instead'
+
+    links = dot.lines.select { |l| l['style=dotted'] }
+    assert_equal 3, links.count,                                        "One link per set operation: #{links}"
+    assert links.all? { |l| l[/ltail=cluster_s\d+/] },                  "Links start at the frame of the set operation: #{links}"
+  end
+
   test "build join graph for invalid SQL" do
     assert_nothing_raised { SqlJoinGraph.build('SELECT FROM WHERE (((') }
   end

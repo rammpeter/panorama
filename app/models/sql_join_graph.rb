@@ -1,6 +1,7 @@
 # encoding: utf-8
 # Reduce the parse tree of a SQL statement (parsed by IslandSQL) to a Graphviz chart with
 # - the used tables / views / inline views / CTEs as frames, grouped by query block
+# - the branches of set operations (UNION, MINUS ...) as numbered frames within a common frame with the set operator
 # - the attributes used in conditions as rows of these frames, together with their filter conditions
 # - the join conditions as edges between the attributes of the tables
 # - filters on columns of inline views and WITH clause references are also shown at the columns of the tables
@@ -12,6 +13,7 @@ class SqlJoinGraph
   NO_PUSH_DOWN_KEYWORDS = %w[ROWNUM OVER FETCH CONNECT MODEL ROLLUP CUBE GROUPING].freeze   # filters on the result of such query blocks do not act on their tables
 
   Block     = Struct.new(:id, :ctx, :parent, :role, :nodes, :filters, :link_node, :linked)
+  SetGroup  = Struct.new(:id, :parent, :items)                                  # branches of a set operation, items: [[set operator or nil for first branch, Block or SetGroup]]
   Node      = Struct.new(:id, :block, :name, :alias, :kind, :attributes, :filters) # attributes: Hash normalized name => Attribute
   Attribute = Struct.new(:name, :port, :filters)
   ColumnRef = Struct.new(:node, :column)
@@ -39,9 +41,13 @@ class SqlJoinGraph
     @usings     = []                                                            # [join clause ctx, block]
     @push_downs = []                                                            # filters for one column of a node, to show also in inline views / WITH clauses
     @node_by_from_item = {}
+    @block_by_ctx = {}
+    @groups     = []
+    @group_of_block = {}.compare_by_identity                                    # Block => innermost SetGroup, by identity because Block is a mutable Struct
     @edges      = {}
 
     walk(doc.getFile, nil, nil)                                                 # pass 1: collect query blocks, tables and conditions
+    build_set_groups
     @conditions.each { |c| process_condition(c) }                               # pass 2: assign conditions to joins and filters
     @usings.each { |u| process_using(*u) }
     link_remaining_blocks
@@ -55,18 +61,16 @@ class SqlJoinGraph
     dot << "  graph [rankdir=#{rankdir} compound=true bgcolor=lightyellow fontname=Helvetica fontsize=10];\n"
     dot << "  node [shape=plaintext fontname=Helvetica fontsize=10];\n"
     dot << "  edge [dir=none fontname=Helvetica fontsize=9];\n"
+    rendered_groups = {}.compare_by_identity
     @blocks.each do |b|
-      dot << "  subgraph cluster_#{b.id} {\n"
-      dot << "    style=\"rounded,filled\"; fillcolor=\"#fffbe0\"; color=gray;\n"
-      dot << "    label=<#{cluster_label(b)}>;\n"
-      b.nodes.each do |n|
-        if n.kind == :condition
-          dot << "    #{n.id} [shape=box style=\"rounded,filled\" fillcolor=white fontsize=9 label=\"#{dot_escape(truncate(n.name))}\" tooltip=\"#{dot_escape(n.name)}\"];\n"
-        else
-          dot << "    #{n.id} [label=<#{node_label(n)}>];\n"
-        end
+      group = top_group(b)
+      if group                                                                  # all branches of the set operation are rendered together
+        next if rendered_groups[group]
+        rendered_groups[group] = true
+        dot << group_dot(group, '  ', "<B>#{html(b.role.sub(' (set operation branch)', ''))}</B>")
+      else
+        dot << block_dot(b, '  ', "<B>#{html(b.role)}</B>")
       end
-      dot << "  }\n"
     end
     @edges.each_value do |e|
       attribs = []
@@ -85,6 +89,119 @@ class SqlJoinGraph
   end
 
   private
+
+  # Cluster of a query block with its tables and conditions
+  def block_dot(block, indent, title)
+    dot = String.new
+    dot << "#{indent}subgraph cluster_#{block.id} {\n"
+    dot << "#{indent}  style=\"rounded,filled\"; fillcolor=\"#fffbe0\"; color=gray;\n"
+    dot << "#{indent}  label=<#{cluster_label(block, title)}>;\n"
+    block.nodes.each do |n|
+      if n.kind == :condition
+        dot << "#{indent}  #{n.id} [shape=box style=\"rounded,filled\" fillcolor=white fontsize=9 label=\"#{dot_escape(truncate(n.name))}\" tooltip=\"#{dot_escape(n.name)}\"];\n"
+      else
+        dot << "#{indent}  #{n.id} [label=<#{node_label(n)}>];\n"
+      end
+    end
+    dot << "#{indent}}\n"
+  end
+
+  # Cluster of a set operation containing the clusters of its numbered branches
+  # The set operator is shown at the branches only if it matters, i.e. for mixed operators or MINUS / INTERSECT
+  def group_dot(group, indent, title)
+    operators = group.items.map(&:first).compact.uniq
+    show_operator = operators.count > 1 || operators.any? { |o| !o.start_with?('UNION') }
+    dot = String.new
+    dot << "#{indent}subgraph cluster_#{group.id} {\n"
+    dot << "#{indent}  style=\"rounded,filled\"; fillcolor=\"#fff3c4\"; color=gray40;\n"
+    dot << "#{indent}  label=<#{title}<BR/>#{html(operators.join(' / '))}>;\n"
+    group.items.each_with_index do |(operator, item), i|
+      branch_title = "<B>Branch #{i + 1}#{": #{html(operator)}" if operator && show_operator}</B>"
+      dot << (item.is_a?(SetGroup) ? group_dot(item, "#{indent}  ", branch_title) : block_dot(item, "#{indent}  ", branch_title))
+    end
+    dot << "#{indent}}\n"
+  end
+
+  # Group the query blocks that are branches of set operations
+  def build_set_groups
+    @blocks.each do |b|
+      next if @group_of_block[b] || !b.ctx.is_a?(@parser_class::QueryBlockContext)
+      root = set_operation_root(b.ctx)
+      build_group(root, nil) if root
+    end
+  end
+
+  # Outermost set operation the query block is a branch of
+  # @return [SetSubqueryContext, nil]
+  def set_operation_root(ctx)
+    root = nil
+    p = ctx.getParent
+    while p.is_a?(@parser_class::QueryBlockSubqueryContext) || p.is_a?(@parser_class::SetSubqueryContext) || p.is_a?(@parser_class::ParenSubqueryContext)
+      root = p if p.is_a?(@parser_class::SetSubqueryContext)
+      p = p.getParent
+    end
+    root
+  end
+
+  def build_group(set_ctx, parent)
+    group = SetGroup.new("s#{@groups.count + 1}", parent, [])
+    @groups << group
+    collect_set_operands(set_ctx, group, nil)
+    group
+  end
+
+  # Add the branches of the set operation to the group, set operations in parentheses become a nested group
+  def collect_set_operands(ctx, group, operator)
+    case ctx
+    when @parser_class::SetSubqueryContext
+      (0...ctx.getChildCount).map { |i| ctx.getChild(i) }.grep(org.antlr.v4.runtime.ParserRuleContext).each do |child|
+        if child.java_class.simple_name.end_with?('SetOperatorContext')
+          operator = token_text(child).upcase.gsub(/\s+/, ' ')
+        else
+          collect_set_operands(child, group, operator)
+          operator = nil
+        end
+      end
+    when @parser_class::ParenSubqueryContext
+      inner = first_rule_child(ctx)
+      if inner.is_a?(@parser_class::SetSubqueryContext)
+        group.items << [operator, build_group(inner, group)]
+      elsif inner
+        collect_set_operands(inner, group, operator)
+      end
+    when @parser_class::QueryBlockSubqueryContext
+      block = @block_by_ctx[find_child(ctx, @parser_class::QueryBlockContext)]
+      if block
+        group.items << [operator, block]
+        @group_of_block[block] = group
+      end
+    end
+  end
+
+  # Outermost set operation group of the query block, nil if the query block is not a branch of a set operation
+  def top_group(block)
+    group = @group_of_block[block]
+    group = group.parent while group&.parent
+    group
+  end
+
+  def first_block(group)
+    item = group.items.first&.last
+    item.is_a?(SetGroup) ? first_block(item) : item
+  end
+
+  # Query block and cluster id to link the query block with its usage: the whole set operation for branches of set operations
+  # @return [Array] [Block with the anchor node, cluster id for ltail]
+  def link_unit(block)
+    group = top_group(block)
+    group && first_block(group) ? [first_block(group), group.id] : [block, block.id]
+  end
+
+  # All query blocks of the link unit
+  def unit_blocks(block)
+    group = top_group(block)
+    group ? @blocks.select { |b| top_group(b).equal?(group) } : [block]
+  end
 
   def walk(ctx, block, link_node)
     case ctx
@@ -116,6 +233,7 @@ class SqlJoinGraph
   def new_block(ctx, parent, link_node)
     b = Block.new("b#{@blocks.count + 1}", ctx, parent, block_role(ctx, parent), [], [], link_node, false)
     @blocks << b
+    @block_by_ctx[ctx] = b
     b
   end
 
@@ -179,10 +297,10 @@ class SqlJoinGraph
 
       if !nested.empty?                                                         # condition with subquery like EXISTS or IN (SELECT ...)
         targets = refs.empty? ? [anchor_node(cond.block).id] : refs.map { |r| endpoint(r) }.uniq
-        nested.each do |nb|
-          targets.each { |t| add_edge(anchor_node(nb).id, t, :link, text, ltail: nb.id) }
-          nb.linked = true
+        nested.map { |nb| link_unit(nb) }.uniq.each do |unit_block, cluster_id|  # one link for all branches of a set operation
+          targets.each { |t| add_edge(anchor_node(unit_block).id, t, :link, text, ltail: cluster_id) }
         end
+        nested.each { |nb| unit_blocks(nb).each { |ub| ub.linked = true } }
       elsif nodes.count >= 2                                                    # join condition
         outer = cond.source == :outer_on || text['(+)']
         simple = simple_comparison(from_idx, to_idx, cond.block)
@@ -273,17 +391,22 @@ class SqlJoinGraph
       cte = cte_blocks.find { |b| normalize(b.role.split(' ')[1]) == normalize(n.name) }
       next unless cte
       n.kind = :cte
-      add_edge(anchor_node(cte).id, n.id, :link, nil, ltail: cte.id)
-      cte.linked = true
+      unit_block, cluster_id = link_unit(cte)
+      add_edge(anchor_node(unit_block).id, n.id, :link, nil, ltail: cluster_id)
+      unit_blocks(cte).each { |ub| ub.linked = true }
     end
 
+    linked_units = {}
     @blocks.each do |b|
       next if b.linked
+      b.role = "Inline view #{b.link_node.alias}".strip + (b.role[' (set operation branch)'] || '') if b.link_node
+      unit_block, cluster_id = link_unit(b)
+      next if linked_units[cluster_id]                                          # one link for all branches of a set operation
+      linked_units[cluster_id] = true
       if b.link_node
-        b.role = "Inline view #{b.link_node.alias}".strip + (b.role[' (set operation branch)'] || '')
-        add_edge(anchor_node(b).id, b.link_node.id, :link, nil, ltail: b.id)
+        add_edge(anchor_node(unit_block).id, b.link_node.id, :link, nil, ltail: cluster_id)
       elsif b.parent
-        add_edge(anchor_node(b).id, anchor_node(b.parent).id, :link, nil, ltail: b.id)
+        add_edge(anchor_node(unit_block).id, anchor_node(b.parent).id, :link, nil, ltail: cluster_id)
       end
     end
   end
@@ -523,8 +646,8 @@ class SqlJoinGraph
     edge[:outer] ||= outer
   end
 
-  def cluster_label(block)
-    label = "<B>#{html(block.role)}</B>"
+  def cluster_label(block, title)
+    label = String.new(title)
     block.filters.each { |f| label << "<BR ALIGN=\"LEFT\"/>#{html(truncate(f))}" }
     label
   end
