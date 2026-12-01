@@ -256,7 +256,7 @@ DEPENDENCIES
   brakeman
   erb
   io-console
-  irb
+  irb (= 1.16.0)
   jar-dependencies
   jbuilder (~> 2.7)
   jwt

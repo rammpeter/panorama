@@ -3,7 +3,9 @@ require 'strscan'
 # Format a single line SQL text for better readability
 # - sections like SELECT, FROM, JOIN, WHERE, GROUP BY, ORDER BY, CASE, WHEN, ELSE, UNION start on a new line
 # - lines are indented by the depth of parentheses
-# - lines longer than the maximum line length are wrapped preferably before AND / OR, else after comma, else at blank
+# - lines longer than the maximum line length are wrapped preferably before AND / OR, else after comma, else at blank,
+#   else before or after a parenthesis, so the maximum line length is respected also for deeply nested parentheses
+# - indentation is limited to half of the maximum line length
 # - conditions starting with AND / OR on a new line are aligned with their section (WHERE, ON ...)
 # String literals, quoted identifiers and comments are never split and do not influence the formatting
 class SqlFormatter
@@ -156,7 +158,7 @@ class SqlFormatter
   def wrap(line, lines)
     tokens = line.tokens
     start  = 0
-    indent = line.indent
+    indent = [line.indent, @max_line_length / 2].min                            # deeply nested lines must not exceed the maximum line length by indentation
     while start < tokens.count
       stop = fitting_end(tokens, start, indent)
       if stop >= tokens.count
@@ -199,9 +201,19 @@ class SqlFormatter
     end
     return candidates[candidates.keys.min] unless candidates.empty?
 
-    # No suitable position in the line, use any position before stop or the next possible position after stop
+    # No suitable position in the line, use any position before stop, else a position at a parenthesis before stop
+    # (e.g. for long sequences of parentheses without blanks), else the next possible position after stop
     pos = (start + 1..stop).to_a.reverse.find { |j| break_priority(tokens, j) }
-    pos || (stop + 1...tokens.count).find { |j| break_priority(tokens, j) } || tokens.count
+    pos ||= (start + 1..stop).to_a.reverse.find { |j| parenthesis_break?(tokens, j) }
+    pos || (stop + 1...tokens.count).find { |j| break_priority(tokens, j) || parenthesis_break?(tokens, j) } || tokens.count
+  end
+
+  # @return [Boolean] true if a line break before token j is allowed because it is next to a parenthesis
+  # Outer join operator (+) is not split
+  def parenthesis_break?(tokens, j)
+    return false if tokens[j].text == '+' && tokens[j - 1].text == '('
+    return false if tokens[j].text == ')' && tokens[j - 1].text == '+' && tokens[j - 2]&.text == '('
+    %w[( )].include?(tokens[j].text) || %w[( )].include?(tokens[j - 1].text)
   end
 
   # @return [Integer] priority of a line break before token j, nil if no break allowed

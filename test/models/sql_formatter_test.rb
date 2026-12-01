@@ -78,6 +78,21 @@ WHERE a.y > 10", formatted
     assert and_lines.all? { |l| l.start_with?('AND ') }, 'Wrapped conditions aligned with WHERE'
   end
 
+  test "maximum line length for nested parentheses" do
+    sql = "SELECT a, b FROM t WHERE ((t.x = :1) AND (#{'(' * 300}UPPER(t.c) LIKE :2 #{(3..302).map { |i| "OR UPPER(t.c) LIKE :#{i} )" }.join(' ')}) AND (t.y(+) = :303))"
+    { 300 => 80, 1500 => 100 }.each do |window_width, max_length|
+      formatted = format(sql, window_width)
+      assert_same_content(sql, formatted)
+      formatted.lines.each { |l| assert l.rstrip.length <= max_length, "Line longer than #{max_length} for window width #{window_width}: #{l}" }
+      assert formatted['t.y(+)'], 'Outer join operator not split'
+    end
+
+    deep_subquery = "SELECT a FROM t WHERE #{'x IN (SELECT a FROM t WHERE ' * 40} a = 1 #{')' * 40}"
+    formatted = format(deep_subquery, 1500)
+    assert_same_content(deep_subquery, formatted)
+    formatted.lines.each { |l| assert l.rstrip.length <= 100, "Line longer than 100 for deeply nested subqueries: #{l}" }
+  end
+
   test "literals and comments are not split" do
     literal = "'#{'a b ' * 30}'"
     sql = "SELECT #{literal} x, q'[it's ( FROM ]' y, \"Quoted ( Name\" FROM t WHERE c = 1 /* comment ( WHERE */ AND d = 2"
