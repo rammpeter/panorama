@@ -18,7 +18,19 @@ class SqlTextExpanderTest < ActiveSupport::TestCase
 
   test "expand" do
     assert_nil SqlTextExpander.expand(nil)
-    if get_db_version >= '12.1'                                                 # WITH FUNCTION requires 12.1
+    return if get_db_version < '12.1'                                           # WITH FUNCTION requires 12.1
+    expander_test_objects.each { |type, name| drop_object_if_exists(type, name) }
+    begin
+      PanoramaConnection.sql_execute "CREATE TABLE T_EXP (ID NUMBER, Name VARCHAR2(20))"
+      PanoramaConnection.sql_execute "CREATE VIEW V_EXP1 AS SELECT ID, Name FROM T_EXP WHERE ID > 0"
+      expanded_sql = SqlTextExpander.expand("SELECT * FROM V_EXP1")
+      assert_match(/T_EXP/i, expanded_sql, "View V_EXP1 should be replaced by its SQL text")
+    ensure
+      expander_test_objects.each { |type, name| drop_object_if_exists(type, name) }
+    end
+
+    # SYS.USER$ is protected on autonomous DB, so views based on it cannot be expanded there
+    unless PanoramaConnection.autonomous_database?
       expanded_sql = SqlTextExpander.expand("SELECT * FROM SYS.DBA_Users")
       assert expanded_sql['"SYS"."USER$"'], "View DBA_Users should be replaced by its SQL text, but is #{expanded_sql}"
     end
