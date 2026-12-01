@@ -700,6 +700,8 @@ class DbaHistoryController < ApplicationController
                                     ORDER BY MIN(ss.Begin_Interval_Time)
                                    ", get_dbid, @sql_id, @time_selection_start, @time_selection_end].concat(where_values)
 
+    raise PopupMessageException.new("No execution plan found for given SQL!") if @multiplans.empty?
+
     if get_db_version >= '12.1'
       display_map_records = sql_select_all ["\
         SELECT plan_hash_Value, X.*

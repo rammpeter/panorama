@@ -5,6 +5,7 @@
   caption << "<div class=\"flex-row-element\" style=\"font-weight: bold;\" title=\"Tables, join conditions and filter conditions of the SQL statement, parsed by IslandSQL.
 - Frame: query block (main query, WITH clause, inline view, subquery)
 - Box: table / view with its filter conditions, blue for inline views and WITH clause references
+- Click on table / view name: show its description below the graph
 - Solid line: join condition
 - Dashed line: outer join
 - Dotted arrow: usage of an inline view, WITH clause or subquery\">"
@@ -56,6 +57,13 @@
 
 <%# No flex container here: centering an oversized graph would cut off its left part %>
 <div style="overflow-x: auto;" id="<%= @current_update_area %>_graphviz"></div>
+<%# Hidden links for the table names in the graph, triggered by click on the name in the graph %>
+<div style="display: none;" id="<%= @current_update_area %>_object_links">
+  <% @graph_objects.each do |o| %>
+    <span data-node-id="<%= o[:id] %>"><%= link_object_description("#{@current_update_area}_object_description", o[:owner], o[:name]) %></span>
+  <% end %>
+</div>
+<div id="<%= @current_update_area %>_object_description"></div>
 <script>
     ensureGraphVizLoaded(function() {
         showIndicator('show_sql_join_graph');
@@ -68,6 +76,12 @@
                     dot = graphviz_order_port_rows(viz, dot);
                 }
                 $('#<%= @current_update_area %>_graphviz').html(viz.renderSVGElement(dot));
+                // Table names are linked by HREF="#<node id>", show the object description below the graph
+                $('#<%= @current_update_area %>_graphviz a').on('click', function(event){
+                    event.preventDefault();
+                    const href = this.getAttribute('href') || this.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || '';
+                    $('#<%= @current_update_area %>_object_links span[data-node-id="' + href.replace(/^#/, '') + '"] a').trigger('click');
+                });
                 zoom_join_graph_<%= @current_update_area %>('fit');
             })
             .catch(error => {

@@ -2354,6 +2354,7 @@ oradebug setorapname diag
     last_refresh_time_string  = prepare_param :last_refresh_time_string
     start_range_ms            = prepare_param(:start_range_ms).to_i
     end_range_ms              = prepare_param(:end_range_ms).to_i
+    @update_area              = prepare_param(:update_area)     # Use the overall update_area for the dashboard
 
     where_string = String.new
     where_values = []

@@ -2838,6 +2838,7 @@ END;
     result          = SqlJoinGraph.build(sql_text, rankdir: @rankdir)
     @syntax_errors  = result[:syntax_errors]
     @digraph        = result[:dot]
+    @graph_objects  = result[:objects]
     render_partial
   end
 

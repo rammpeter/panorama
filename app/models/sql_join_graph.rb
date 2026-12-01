@@ -3,10 +3,13 @@
 # - the used tables / views / inline views / CTEs as frames, grouped by query block
 # - the attributes used in conditions as rows of these frames, together with their filter conditions
 # - the join conditions as edges between the attributes of the tables
+# - filters on columns of inline views and WITH clause references are also shown at the columns of the tables
+#   within the inline view / WITH clause, where they act (if the column is selected there as simple column)
 class SqlJoinGraph
   MAX_LABEL_LENGTH = 100
   COMPARISON_OPERATORS = %w[= <> != ^= < > <= >=].freeze
   PSEUDO_COLUMNS = %w[SYSDATE SYSTIMESTAMP CURRENT_DATE CURRENT_TIMESTAMP LOCALTIMESTAMP ROWNUM LEVEL USER UID NULL TRUE FALSE].freeze
+  NO_PUSH_DOWN_KEYWORDS = %w[ROWNUM OVER FETCH CONNECT MODEL ROLLUP CUBE GROUPING].freeze   # filters on the result of such query blocks do not act on their tables
 
   Block     = Struct.new(:id, :ctx, :parent, :role, :nodes, :filters, :link_node, :linked)
   Node      = Struct.new(:id, :block, :name, :alias, :kind, :attributes, :filters) # attributes: Hash normalized name => Attribute
@@ -15,7 +18,8 @@ class SqlJoinGraph
   Condition = Struct.new(:ctx, :block, :source)                                 # source: :where, :on, :outer_on
 
   # @param sql_text [String] the SQL text
-  # @return [Hash] { dot: String with the graph in DOT notation, syntax_errors: Array of Hash with :line, :column, :message }
+  # @return [Hash] { dot: String with the graph in DOT notation, syntax_errors: Array of Hash with :line, :column, :message,
+  #                  objects: Array of Hash with :id, :owner, :name for the tables / views that are linked in the graph by HREF="#<id>" }
   def self.build(sql_text, rankdir: 'LR')
     new(sql_text).to_dot(rankdir)
   end
@@ -33,6 +37,7 @@ class SqlJoinGraph
     @nodes      = []
     @conditions = []
     @usings     = []                                                            # [join clause ctx, block]
+    @push_downs = []                                                            # filters for one column of a node, to show also in inline views / WITH clauses
     @node_by_from_item = {}
     @edges      = {}
 
@@ -40,6 +45,7 @@ class SqlJoinGraph
     @conditions.each { |c| process_condition(c) }                               # pass 2: assign conditions to joins and filters
     @usings.each { |u| process_using(*u) }
     link_remaining_blocks
+    @push_downs.each { |pd| push_down_filter(*pd) }
     order_attributes
   end
 
@@ -74,7 +80,8 @@ class SqlJoinGraph
       dot << "  #{e[:from]} -> #{e[:to]} [#{attribs.join(' ')}];\n"
     end
     dot << "}\n"
-    { dot: dot, syntax_errors: @syntax_errors }
+    objects = @nodes.map { |n| (ref = object_reference(n)) && { id: n.id, owner: ref[0], name: ref[1] } }.compact
+    { dot: dot, syntax_errors: @syntax_errors, objects: objects }
   end
 
   private
@@ -191,6 +198,7 @@ class SqlJoinGraph
         columns = refs.map(&:column).uniq { |c| normalize(c) }
         if columns.count == 1
           attribute(node, columns[0]).filters << without_leading_column(node_text, columns[0]) + suffix
+          @push_downs << [node, columns[0], node_text, [node]] unless cond.source == :outer_on
         else
           node.filters << node_text + suffix
         end
@@ -278,6 +286,79 @@ class SqlJoinGraph
         add_edge(anchor_node(b).id, anchor_node(b.parent).id, :link, nil, ltail: b.id)
       end
     end
+  end
+
+  # Show a filter on a column of an inline view or WITH clause reference also at the column of the table in the defining query blocks
+  # Recursive for nested inline views, each branch of set operations gets the filter
+  # @param node [Node] the node with the filtered column
+  # @param column [String] the filtered column of node
+  # @param text [String] the filter condition with column as the only column
+  # @param visited [Array] nodes already processed to prevent endless recursion
+  def push_down_filter(node, column, text, visited)
+    defining_blocks(node).each do |block|
+      next unless push_down_allowed?(block)
+      target = select_item_source(block, column)
+      next if target.nil? || visited.include?(target.node)
+      target_text = replace_column(text, column, target.column)
+      filter      = without_leading_column(target_text, target.column)
+      filters     = attribute(target.node, target.column).filters
+      filters << filter unless filters.include?(filter)
+      push_down_filter(target.node, target.column, target_text, visited + [target.node])
+    end
+  end
+
+  # Query blocks that define the content of an inline view or WITH clause reference
+  def defining_blocks(node)
+    case node.kind
+    when :inline_view then @blocks.select { |b| b.link_node == node }
+    when :cte         then @blocks.select { |b| b.role.match?(/\AWITH /) && normalize(b.role.split(' ')[1]) == normalize(node.name) }
+    else []
+    end
+  end
+
+  # Filters on the result of the query block may only be applied to its tables if the query block has no ROWNUM, analytic functions etc.
+  def push_down_allowed?(block)
+    return false unless block.ctx.is_a?(@parser_class::QueryBlockContext)
+    nested = @blocks.select { |b| b.parent == block }
+    default_token_indexes(block.ctx.getStart.getTokenIndex, block.ctx.getStop.getTokenIndex).none? do |i|
+      NO_PUSH_DOWN_KEYWORDS.include?(@tokens.get(i).getText.upcase) &&
+        nested.none? { |b| i >= b.ctx.getStart.getTokenIndex && i <= b.ctx.getStop.getTokenIndex }
+    end
+  end
+
+  # Find the table column that is selected as column of the query block
+  # @return [ColumnRef, nil] the table column or nil if the column is not selected as simple column (expression, literal ...)
+  def select_item_source(block, column)
+    select_list = find_child(block.ctx, @parser_class::SelectListContext)
+    return nil unless select_list
+    tables = block.nodes.reject { |n| n.kind == :condition }
+    (0...select_list.getChildCount).map { |i| select_list.getChild(i) }.grep(@parser_class::SelectItemContext).each do |item|
+      expr      = item.getChild(0)
+      expr_text = token_text(expr).gsub(/\s+/, '')
+      if expr.is_a?(@parser_class::AllColumnWildcardExpressionContext)           # SELECT *
+        return tables.count == 1 ? ColumnRef.new(tables[0], column) : nil
+      end
+      parts = expr_text.split('.')
+      if parts.count == 2 && parts[1] == '*'                                    # SELECT alias.*
+        table = tables.find { |n| normalize(n.alias || n.name.split('.').last) == normalize(parts[0]) }
+        return ColumnRef.new(table, column) if table
+        next
+      end
+      item_alias = item.getChildCount > 1 && item.getChild(item.getChildCount - 1).is_a?(@parser_class::SqlNameContext) ? token_text(item.getChild(item.getChildCount - 1)) : nil
+      next unless normalize(item_alias || parts.last) == normalize(column)
+      return nil unless parts.all? { |p| identifier?(p) } && !PSEUDO_COLUMNS.include?(parts.last.upcase)
+      return tables.count == 1 ? ColumnRef.new(tables[0], parts[0]) : nil if parts.count == 1
+      return nil unless parts.count == 2
+      table = tables.find { |n| normalize(n.alias || n.name.split('.').last) == normalize(parts[0]) }
+      return table ? ColumnRef.new(table, parts[1]) : nil
+    end
+    nil
+  end
+
+  # Replace the column name in the filter text by the name of the column in the inline view
+  def replace_column(text, column, new_column)
+    return text if normalize(column) == normalize(new_column)
+    text.gsub(/(?<![\w$#".])#{Regexp.escape(column)}(?![\w$#"])/i) { new_column }
   end
 
   # Token index ranges of the AND-connected parts of a condition
@@ -452,7 +533,9 @@ class SqlJoinGraph
     bgcolor = { table: 'lightgray', inline_view: '#bfe6ff', cte: '#bfe6ff', placeholder: 'white' }[node.kind]
     title = node.kind == :cte ? "WITH #{node.name}" : node.name
     label = String.new("<TABLE BORDER=\"0\" CELLBORDER=\"1\" CELLSPACING=\"0\" CELLPADDING=\"3\">")
-    label << "<TR><TD BGCOLOR=\"#{bgcolor}\"><B>#{html(truncate(title))}</B>#{"&#160;#{html(node.alias)}" if node.alias}</TD></TR>"
+    ref   = object_reference(node)
+    link  = ref ? " HREF=\"##{node.id}\" TITLE=\"Show description of #{html(ref.compact.join('.'))}\"" : ''   # click is handled by JS in view
+    label << "<TR><TD BGCOLOR=\"#{bgcolor}\"#{link}><B>#{html(truncate(title))}</B>#{"&#160;#{html(node.alias)}" if node.alias}</TD></TR>"
     # Attribute and its filters in one cell, so edges can dock at the left or right side of the whole row
     node.attributes.each_value do |a|
       filters = a.filters.map { |f| "&#160;&#160;<FONT COLOR=\"#1f4e9c\">#{html(truncate(f))}</FONT>" }.join('<BR ALIGN="LEFT"/>')
@@ -460,6 +543,16 @@ class SqlJoinGraph
     end
     node.filters.each { |f| label << "<TR><TD BGCOLOR=\"white\" ALIGN=\"LEFT\"><FONT COLOR=\"#1f4e9c\">#{html(truncate(f))}</FONT></TD></TR>" }
     label << '</TABLE>'
+  end
+
+  # Owner and name of a table or view in the local DB
+  # @return [Array, nil] [owner or nil if not qualified, name] or nil if not a simple object name (DB link, table function ...)
+  def object_reference(node)
+    return nil unless node.kind == :table
+    parts = node.name.split(/\s*\.\s*/)
+    return nil unless parts.count.between?(1, 2) && parts.all? { |p| identifier?(p) }
+    parts = parts.map { |p| normalize(p) }
+    parts.count == 2 ? parts : [nil, parts[0]]
   end
 
   def token_text(ctx)

@@ -45,6 +45,19 @@ class SqlJoinGraphTest < ActiveSupport::TestCase
     assert dot['label="EXISTS (…)"'],                                   'Link from subquery'
   end
 
+  test "tables linked to object description" do
+    result  = SqlJoinGraph.build(SQL)
+    objects = result[:objects].map { |o| [o[:owner], o[:name]] }
+    assert objects.include?([nil, 'EMP']),                              "Unqualified table: #{objects}"
+    assert objects.include?(['SYS', 'AUDIT_LOG']),                      "Qualified table: #{objects}"
+    assert objects.include?(['SCOTT', 'EMP']),                          "Qualified table in CTE: #{objects}"
+    assert !objects.include?([nil, 'CTE']),                             'Usage of CTE is not linked'
+    result[:objects].each { |o| assert result[:dot]["HREF=\"##{o[:id]}\""], "HREF for #{o}" }
+
+    objects = SqlJoinGraph.build('SELECT * FROM "SYS"."USER$" u, remote_tab@db_link r WHERE r.x = u.x')[:objects].map { |o| [o[:owner], o[:name]] }
+    assert_equal [['SYS', 'USER$']], objects,                           'Quoted names normalized, DB link not linked'
+  end
+
   test "build join graph for DML statements" do
     dot = SqlJoinGraph.build("UPDATE ship_order_asgmt SET id_loading = :1, ts_upd = SYSDATE
                               WHERE id_order IN (SELECT id_ref_3 FROM pa_package WHERE id_site = :3 AND stat <= '70') AND id_site = :5")[:dot]
@@ -65,6 +78,33 @@ class SqlJoinGraphTest < ActiveSupport::TestCase
     dot = SqlJoinGraph.build("INSERT INTO t (a) SELECT b FROM u WHERE c = 1")[:dot]
     assert dot['<B>INSERT</B>'],                                        'INSERT cluster'
     assert node_label(dot, 'u')['>c&#160;&#160;<FONT COLOR="#1f4e9c">= 1</FONT>'], 'Filter in query of INSERT'
+  end
+
+  test "filters of outer query shown at tables of inline views and WITH clauses" do
+    dot = SqlJoinGraph.build("
+      WITH w AS (SELECT c.id_site, c.name FROM client c)
+      SELECT * FROM (
+        SELECT id_site, id_client, typ_process, SUM(qty) qty
+        FROM (SELECT q.id_site, q.id_client, NULL typ_process, q.qty FROM im_quantum q WHERE q.qty > 0
+              UNION ALL
+              SELECT oi.id_site, oi.id_client_art id_client, b.typ_process, oi.qty FROM gi_order_item oi JOIN bps b ON b.id = oi.id
+              UNION ALL
+              SELECT r.*, ROW_NUMBER() OVER (ORDER BY r.qty) FROM reservation r)
+        GROUP BY id_site, id_client, typ_process
+      ) v, w
+      WHERE v.id_site = :1 AND v.id_client = :2 AND v.typ_process IN (:3, :4) AND v.qty > 5 AND w.name LIKE 'A%'")[:dot]
+
+    quantum = node_label(dot, 'im_quantum')
+    assert quantum['>id_site&#160;&#160;<FONT COLOR="#1f4e9c">= :1</FONT>'],    "Filter in first branch of UNION ALL: #{quantum}"
+    assert quantum['= :2'],                                    "Filter in first branch of UNION ALL: #{quantum}"
+    assert !quantum['typ_process'],                                     "No filter for literal NULL: #{quantum}"
+    assert !quantum['&gt; 5'],                                          "No filter for aggregated column: #{quantum}"
+
+    item = node_label(dot, 'gi_order_item')
+    assert item['>id_client_art&#160;&#160;<FONT COLOR="#1f4e9c">= :2</FONT>'], "Filter on renamed column: #{item}"
+    assert node_label(dot, 'bps')['>typ_process&#160;&#160;<FONT COLOR="#1f4e9c">IN (:3, :4)</FONT>'], 'Filter at joined table'
+    assert !node_label(dot, 'reservation')['= :1'],                 'No filter for query block with analytic function'
+    assert node_label(dot, 'client')['>name&#160;&#160;<FONT COLOR="#1f4e9c">LIKE &#39;A%&#39;</FONT>'], 'Filter in WITH clause'
   end
 
   test "build join graph for invalid SQL" do
