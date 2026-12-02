@@ -10,7 +10,8 @@ class SqlJoinGraph
   MAX_LABEL_LENGTH = 100
   COMPARISON_OPERATORS = %w[= <> != ^= < > <= >=].freeze
   PSEUDO_COLUMNS = %w[SYSDATE SYSTIMESTAMP CURRENT_DATE CURRENT_TIMESTAMP LOCALTIMESTAMP ROWNUM LEVEL USER UID NULL TRUE FALSE].freeze
-  NO_PUSH_DOWN_KEYWORDS = %w[ROWNUM OVER FETCH CONNECT MODEL ROLLUP CUBE GROUPING].freeze   # filters on the result of such query blocks do not act on their tables
+  LINK_COLOR = '#2E64FE'                                                        # color of links in Panorama, see override.css
+  NO_PUSH_DOWN_KEYWORDS =%w[ROWNUM OVER FETCH CONNECT MODEL ROLLUP CUBE GROUPING].freeze   # filters on the result of such query blocks do not act on their tables
 
   Block     = Struct.new(:id, :ctx, :parent, :role, :nodes, :filters, :link_node, :linked)
   SetGroup  = Struct.new(:id, :parent, :items)                                  # branches of a set operation, items: [[set operator or nil for first branch, Block or SetGroup]]
@@ -658,7 +659,9 @@ class SqlJoinGraph
     label = String.new("<TABLE BORDER=\"0\" CELLBORDER=\"1\" CELLSPACING=\"0\" CELLPADDING=\"3\">")
     ref   = object_reference(node)
     link  = ref ? " HREF=\"##{node.id}\" TITLE=\"Show description of #{html(ref.compact.join('.'))}\"" : ''   # click is handled by JS in view
-    label << "<TR><TD BGCOLOR=\"#{bgcolor}\"#{link}><B>#{html(truncate(title))}</B>#{"&#160;#{html(node.alias)}" if node.alias}</TD></TR>"
+    name  = "<B>#{html(truncate(title))}</B>"
+    name  = "<FONT COLOR=\"#{LINK_COLOR}\">#{name}</FONT>" if ref                # linked name colored like links in Panorama
+    label << "<TR><TD BGCOLOR=\"#{bgcolor}\"#{link}>#{name}#{"&#160;#{html(node.alias)}" if node.alias}</TD></TR>"
     # Attribute and its filters in one cell, so edges can dock at the left or right side of the whole row
     node.attributes.each_value do |a|
       filters = a.filters.map { |f| "&#160;&#160;<FONT COLOR=\"#1f4e9c\">#{html(truncate(f))}</FONT>" }.join('<BR ALIGN="LEFT"/>')

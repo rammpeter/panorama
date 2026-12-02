@@ -53,6 +53,7 @@ class SqlJoinGraphTest < ActiveSupport::TestCase
     assert objects.include?(['SCOTT', 'EMP']),                          "Qualified table in CTE: #{objects}"
     assert !objects.include?([nil, 'CTE']),                             'Usage of CTE is not linked'
     result[:objects].each { |o| assert result[:dot]["HREF=\"##{o[:id]}\""], "HREF for #{o}" }
+    assert result[:dot]["<FONT COLOR=\"#{SqlJoinGraph::LINK_COLOR}\"><B>"],   'Linked table names colored as link'
 
     objects = SqlJoinGraph.build('SELECT * FROM "SYS"."USER$" u, remote_tab@db_link r WHERE r.x = u.x')[:objects].map { |o| [o[:owner], o[:name]] }
     assert_equal [['SYS', 'USER$']], objects,                           'Quoted names normalized, DB link not linked'

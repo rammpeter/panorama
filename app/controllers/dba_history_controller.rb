@@ -8,11 +8,11 @@ class DbaHistoryController < ApplicationController
   include ActionView::Helpers::SanitizeHelper
 
   def list_segment_stat_historic_sum
-    @instance = prepare_param_instance
-    @dbid     = prepare_param_dbid
-    @show_partitions = params[:show_partitions]
-    @object_name     = params[:ObjectName]
-    @object_name     = nil if @object_name == ""
+    @instance         = prepare_param_instance
+    @dbid             = prepare_param_dbid
+    @show_partitions  = params[:show_partitions]
+    @object_name      = params[:ObjectName]
+    @object_name      = nil if @object_name == ""
     save_session_time_selection  # werte in session puffern
 
     @segment_sums = sql_select_iterator ["
@@ -21,6 +21,7 @@ class DbaHistoryController < ApplicationController
                       ),
            Hist_SQL_Plan AS (SELECT /*+ NO_MERGE MATERIALIZE */ Object_Owner, Object_Name, COUNT(DISTINCT SQL_ID) SQL_IDs
                              FROM   DBA_Hist_SQL_Plan po
+                             WHERE  po.DBID = ?
                              GROUP BY Object_Owner, Object_Name
                             ),
            Segments AS (SELECT /*+ NO_MERGE MATERIALIZE */ Owner, Segment_Name, Partition_Name, SUM(Bytes)/(1024*1024) MBytes
@@ -158,7 +159,7 @@ class DbaHistoryController < ApplicationController
       GROUP BY s.Instance_Number, o.Object_Type, o.Owner, o.Object_Name#{@show_partitions=="1" ? ", o.subObject_Name" : ""},
                NVL(o.Object_Name, s.Obj#) -- Nicht existierende Objekte nach Object_ID separieren
       ORDER BY SUM(w.Time_Waited_Secs) DESC NULLS LAST
-    ", @time_selection_start, @time_selection_start, @time_selection_end, @time_selection_end, @dbid, @dbid, @time_selection_start, @time_selection_end]
+    ", @dbid, @time_selection_start, @time_selection_start, @time_selection_end, @time_selection_end, @dbid, @dbid, @time_selection_start, @time_selection_end]
 
     render_partial
   end # list_segment_stat_historic_sum
@@ -248,6 +249,7 @@ class DbaHistoryController < ApplicationController
     @time_selection_end   = params[:time_selection_end]
     @owner          = params[:owner]
     @object_name    = params[:object_name]
+    @dbid           = prepare_param_dbid
 
     @sqls = sql_select_iterator ["
         SELECT /* Panorama-Tool Ramm */ sql.*,
@@ -270,14 +272,15 @@ class DbaHistoryController < ApplicationController
                 AND    snap.Begin_Interval_time+#{client_tz_offset_days} > TO_TIMESTAMP(?, '#{sql_datetime_mask(@time_selection_start)}')
                 AND    snap.Begin_Interval_time+#{client_tz_offset_days} < TO_TIMESTAMP(?, '#{sql_datetime_mask(@time_selection_end)}')
                 GROUP BY s.DBID, s.SQL_ID, s.Instance_number, s.Parsing_Schema_Name
-               ) sql,
-               DBA_Hist_SQL_Plan p
-        WHERE  sql.SQL_ID              = p.SQL_ID
-        AND    sql.DBID                = p.DBID
-        AND    sql.Last_Plan_Hash_Value = p.Plan_Hash_Value /* Plan des letzten Statements testen */
-        AND    p.Object_Owner          = UPPER(?)
-        AND    p.Object_Name           = UPPER(?)",
-      @instance.to_i, @time_selection_start, @time_selection_end, @owner, @object_name]
+               ) sql
+        JOIN   (SELECT DISTINCT DBID, SQL_ID, Plan_Hash_Value
+                FROM   DBA_Hist_SQL_Plan
+                WHERE  Object_Owner   = UPPER(?)
+                AND    Object_Name    = UPPER(?)
+                AND    DBID           = ?
+               ) p ON p.DBID = sql.DBID  AND p.SQL_ID = sql.SQL_ID AND p.Plan_Hash_Value = sql.Last_Plan_Hash_Value /* Plan des letzten Statements testen */
+        ",
+      @instance.to_i, @time_selection_start, @time_selection_end, @owner, @object_name, @dbid]
 
     render_partial :list_segment_stat_historic_sql
   end #list_segment_stat_hist_sql
