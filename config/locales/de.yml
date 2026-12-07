@@ -655,6 +655,8 @@
   dragnet_helper_2_param_1_hint:                            Mindestanzahl Zeilen des Index je DISTINCT Key
   dragnet_helper_2_param_2_name:                            Schwellwert für Index-Größe (MB)
   dragnet_helper_2_param_2_hint:                            Selection von Indizes, deren Größe in MB diesen Wert überschreitet
+  dragnet_helper_2_param_3_name:                            Minimale durchschnittliche Spaltenlänge
+  dragnet_helper_2_param_3_hint:                            Minimale durchschnittliche Größe der Spalte(n) in Bytes, um eine Komprimierung lohnenswert zu machen
 
   dragnet_helper_3_desc: |-
     Index-Kompression (COMPRESS) bringt sinnvolle Ergebnisse durch Reduktion der physischen Größe für OLTP-Indizes mit geringer Selektivität.

@@ -61,11 +61,14 @@ FROM (
             WHERE  i.Compression='DISABLED'
             AND    i.Distinct_Keys > 0
             AND i.Num_Rows/DECODE(i.Distinct_Keys,0,1,i.Distinct_Keys) > ?
+           AND     Col_Lens.Avg_Col_Len > ?
           ) i
 WHERE MBytes > ?
 ORDER BY NVL(Avg_Col_Len, 5) * Num_Rows * Num_Rows/Distinct_Keys DESC NULLS LAST",
-            :parameter=>[{:name=> 'Min. rows/key', :size=>8, :default=>10, :title=>t(:dragnet_helper_2_param_1_hint, :default=> 'Minimum number of index rows per DISTINCT Key') },
-            {:name=>t(:dragnet_helper_2_param_2_name, :default=> 'Threshold for index size (MB)'), :size=>8, :default=>10, :title=>t(:dragnet_helper_2_param_2_hint, :default=> 'Selection of indexes excessing given size limit in MB') },
+            :parameter=>[
+              {:name=> 'Min. rows/key', :size=>8, :default=>3, :title=>t(:dragnet_helper_2_param_1_hint, :default=> 'Minimum number of index rows per DISTINCT Key') },
+              {:name=>t(:dragnet_helper_2_param_2_name, :default=> 'Threshold for index size (MB)'), :size=>8, :default=>10, :title=>t(:dragnet_helper_2_param_2_hint, :default=> 'Selection of indexes excessing given size limit in MB') },
+              {:name=>t(:dragnet_helper_2_param_3_name, :default=> 'Minimum avg. column length'), :size=>8, :default=>3, :title=>t(:dragnet_helper_2_param_3_hint, :default=> 'Minimum average size of column(s) in bytes to be worth to compress') },
             ]
         },
         {

@@ -343,7 +343,7 @@ Max. extents = #{rec.max_extents}  #{     data_title_part_def.call(rec.def_max_e
 
    blocksize = PanoramaConnection.db_blocksize                                   # call only once
    numeric_pct_free = @attribs[0]['avg_pct_free'] || @attribs[0].pct_free
-   compression_ratio = calc_compression_ratio(@attribs[0].avg_row_len - @attribs[0].sum_col_len_metadata_only, @attribs[0].num_rows, numeric_pct_free, @attribs[0].ini_trans, blocksize, @attribs[0].size_mb_table, 'TABLE', nil) rescue nil
+   compression_ratio = calc_compression_ratio(@attribs[0].avg_row_len - @attribs[0].sum_col_len_metadata_only, @attribs[0].num_rows, numeric_pct_free, @attribs[0].ini_trans, blocksize, @attribs[0].size_mb_table, 'TABLE', nil, unique: false) rescue nil
 
    data_title_compr_ratio = proc do |rec|
      needed_space = calc_needed_space_mb_table(rec.avg_row_len - rec.sum_col_len_metadata_only, rec.num_rows, numeric_pct_free, rec.ini_trans, blocksize)

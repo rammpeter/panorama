@@ -552,6 +552,13 @@ class DbaSchemaController < ApplicationController
       where_string << ")"
     end
 
+    blocksize = PanoramaConnection.db_blocksize                                   # call only once
+    modifier = proc do |rec|
+      rec[:mbytes_uncompressed] = calc_mbytes_uncompressed( rec.avg_rowlen, rec.num_rows, rec.pct_free, rec.ini_trans, blocksize, rec.mbytes, rec.segment_type, rec.blocks, unique: rec.uniqueness == 'UNIQUE')
+      rec[:compression_ratio]   = calc_compression_ratio(rec.avg_rowlen, rec.num_rows, rec.pct_free, rec.ini_trans, blocksize, rec.mbytes, rec.segment_type, rec.blocks, unique: rec.uniqueness == 'UNIQUE')
+      rec[:mb_unused] = calc_free_space_mb_by_avg_row_len(rec.avg_rowlen, rec.num_rows, rec.pct_free, rec.ini_trans, blocksize, rec.mbytes, rec.segment_type, rec.blocks, unique: rec.uniqueness == 'UNIQUE')
+      rec[:pct_unused] = calc_free_space_pct_by_avg_row_len(rec.avg_rowlen, rec.num_rows, rec.pct_free, rec.ini_trans, blocksize, rec.mbytes, rec.segment_type, rec.blocks, unique: rec.uniqueness == 'UNIQUE')
+    end
 
     @objects = sql_select_iterator ["\
       SELECT /* Panorama-Tool Ramm */
@@ -588,11 +595,11 @@ class DbaSchemaController < ApplicationController
         MAX(Max_Extents)                Max_Max_Exts,
         SUM(Max_Extents)                Sum_Max_Exts,
         #{"CASE WHEN COUNT(DISTINCT InMemory) = 1 THEN MIN(InMemory) ELSE '<'||COUNT(DISTINCT InMemory)||'>' END InMemory," if get_db_version >= '12.1.0.2'}
-        SUM(Num_Rows)                   Num_Rows,
+        MIN(Num_Rows)                   Num_Rows,           /* used from table/index if partitions are summed up */
         SUM(Blocks * PCT_Free)  / SUM(Blocks) Pct_Free,     /* weighted value by number of blocks of partition */
         SUM(Blocks * Ini_Trans) / SUM(Blocks) Ini_Trans,    /* weighted value by number of blocks of partition */
         CASE WHEN COUNT(DISTINCT Compression) <= 1 THEN MIN(Compression) ELSE '<several>' END Compression,
-        SUM(Avg_Row_Len*Num_Rows)/DECODE(SUM(Num_Rows), 0, 1, SUM(Num_Rows)) Avg_RowLen,
+        MIN(Avg_Row_Len)                Avg_RowLen,         /* used from table/index if partitions are summed up */
         SUM(Empty_Blocks)               Empty_Blocks,
         AVG(Avg_Space)                  Avg_Space,
         MIN(Last_Analyzed)              Last_Analyzed,
@@ -600,7 +607,7 @@ class DbaSchemaController < ApplicationController
         MIN(Created)                    Created,
         MAX(Last_DDL_Time)              Last_DDL_Time,
         MAX(Spec_TS)                    Spec_TS,
-        SUM(Leaf_Blocks)                Leaf_Blocks
+        MIN(Uniqueness)                 Uniqueness
       FROM (
         /* Views moved to with clause due to performance problems with 18.3 */
         WITH Tab_Modifications AS (SELECT /*+ NO_MERGE MATERIALIZE */ Table_Owner, Table_Name, Partition_Name, SubPartition_Name, Timestamp FROM DBA_Tab_Modifications WHERE Partition_Name IS NULL),
@@ -609,9 +616,9 @@ class DbaSchemaController < ApplicationController
              Tables            AS (SELECT /*+ NO_MERGE MATERIALIZE */ Owner, Table_Name, Num_Rows, Pct_Free, Ini_Trans, Avg_Row_Len, Empty_Blocks, Avg_Space, Last_Analyzed, Compression#{", Compress_For" if get_db_version >= '11.2'} FROM DBA_All_Tables),
              Tab_Partitions    AS (SELECT /*+ NO_MERGE MATERIALIZE */ Table_Owner, Table_Name, Partition_Name, Num_Rows, Pct_Free, Ini_Trans, Avg_Row_Len, Empty_Blocks, Avg_Space, Last_Analyzed, Compression#{", Compress_For" if get_db_version >= '11.2'} FROM DBA_Tab_Partitions),
              Tab_SubPartitions AS (SELECT /*+ NO_MERGE MATERIALIZE */ Table_Owner, Table_Name, SubPartition_Name, Num_Rows, Pct_Free, Ini_Trans, Avg_Row_Len, Empty_Blocks, Avg_Space, Last_Analyzed, Compression#{", Compress_For" if get_db_version >= '11.2'} FROM DBA_Tab_SubPartitions),
-             Indexes           AS (SELECT /*+ NO_MERGE MATERIALIZE */ Owner, Index_Name, Table_Owner, Table_Name, Index_Type, Num_Rows, Pct_Free, Ini_Trans, Compression, Last_Analyzed, Leaf_Blocks FROM DBA_Indexes),
-             Ind_Partitions    AS (SELECT /*+ NO_MERGE MATERIALIZE */ Index_Owner, Index_Name, Partition_Name, Num_Rows, Pct_Free, Ini_Trans, Last_Analyzed, Compression, Leaf_Blocks FROM DBA_Ind_Partitions),
-             Ind_SubPartitions AS (SELECT /*+ NO_MERGE MATERIALIZE */ Index_Owner, Index_Name, SubPartition_Name, Num_Rows, Pct_Free, Ini_Trans, Last_Analyzed, Compression, Leaf_Blocks FROM DBA_Ind_SubPartitions),
+             Indexes           AS (SELECT /*+ NO_MERGE MATERIALIZE */ Owner, Index_Name, Table_Owner, Table_Name, Index_Type, Num_Rows, Pct_Free, Ini_Trans, Compression, Last_Analyzed, Uniqueness FROM DBA_Indexes),
+             Ind_Partitions    AS (SELECT /*+ NO_MERGE MATERIALIZE */ Index_Owner, Index_Name, Partition_Name, Num_Rows, Pct_Free, Ini_Trans, Last_Analyzed, Compression FROM DBA_Ind_Partitions),
+             Ind_SubPartitions AS (SELECT /*+ NO_MERGE MATERIALIZE */ Index_Owner, Index_Name, SubPartition_Name, Num_Rows, Pct_Free, Ini_Trans, Last_Analyzed, Compression FROM DBA_Ind_SubPartitions),
              Ind_Row_Len       AS (SELECT /*+ NO_MERGE MATERIALIZE */ ic.Index_Owner, ic.Index_Name, SUM(tc.Avg_Col_Len) Avg_Rows_Len
                                    FROM   DBA_Ind_Columns ic
                                    JOIN   DBA_Tab_Columns tc ON tc.Owner = ic.Table_Owner AND tc.Table_Name = ic.Table_Name AND tc.Column_Name = ic.Column_Name
@@ -636,11 +643,11 @@ class DbaSchemaController < ApplicationController
                #{"s.InMemory," if get_db_version >= '12.1.0.2'}
                DECODE(s.Segment_Type,                           
                  'TABLE',              t.Num_Rows,
-                 'TABLE PARTITION',    tp.Num_Rows,
-                 'TABLE SUBPARTITION', tsp.Num_Rows,
+                 'TABLE PARTITION',    #{@show_partitions ? "tp.Num_Rows" : "t.Num_Rows"},
+                 'TABLE SUBPARTITION', #{@show_partitions ? "tsp.Num_Rows" : "t.Num_Rows"},
                  'INDEX',              i.Num_Rows,
-                 'INDEX PARTITION',    ip.Num_Rows,
-                 'INDEX SUBPARTITION', isp.Num_Rows,
+                 'INDEX PARTITION',    #{@show_partitions ? "ip.Num_Rows" : "i.Num_Rows"},
+                 'INDEX SUBPARTITION', #{@show_partitions ? "isp.Num_Rows" : "i.Num_Rows"},
                NULL) num_rows,
                DECODE(s.Segment_Type,
                  'TABLE',              t.Pct_Free,
@@ -670,8 +677,8 @@ class DbaSchemaController < ApplicationController
                  'LOB SUBPARTITION',   lsp.Compression,
                NULL) Compression,
                CASE WHEN s.Segment_Type = 'TABLE'              THEN t.Avg_Row_Len
-                    WHEN s.Segment_Type = 'TABLE PARTITION'    THEN tp.Avg_Row_Len
-                    WHEN s.Segment_Type = 'TABLE SUBPARTITION' THEN tsp.Avg_Row_Len
+                    WHEN s.Segment_Type = 'TABLE PARTITION'    THEN #{@show_partitions ? "tp.Avg_Row_Len" : "t.Avg_Row_Len"}
+                    WHEN s.Segment_Type = 'TABLE SUBPARTITION' THEN #{@show_partitions ? "tsp.Avg_Row_Len" : "t.Avg_Row_Len"}
                     WHEN s.Segment_Type IN ('INDEX', 'INDEX PARTITION', 'INDEX_SUBPARTITION') AND i.Index_Type = 'NORMAL'    THEN irl.Avg_Rows_Len
                     WHEN s.Segment_Type = 'INDEX'              AND i.Index_Type = 'IOT - TOP' THEN trl.Avg_Rows_Len
                     WHEN s.Segment_Type = 'INDEX PARTITION'    AND i.Index_Type = 'IOT - TOP' THEN trl.Avg_Rows_Len
@@ -707,10 +714,10 @@ class DbaSchemaController < ApplicationController
                  'TABLE',              NULL,
                  'TABLE PARTITION',    NULL,
                  'TABLE SUBPARTITION', NULL,
-                 'INDEX',              i.Leaf_Blocks,
-                 'INDEX PARTITION',    ip.Leaf_Blocks,
-                 'INDEX SUBPARTITION', isp.Leaf_Blocks,
-               NULL) Leaf_Blocks
+                 'INDEX',              i.Uniqueness,
+                 'INDEX PARTITION',    i.Uniqueness,
+                 'INDEX SUBPARTITION', i.Uniqueness,
+               NULL) Uniqueness
         FROM Segments s
         LEFT OUTER JOIN Objects o                 ON o.Owner         = s.Owner       AND o.Object_Name          = s.Segment_name   AND NVL(s.Partition_Name, '-1') = NVL(o.SubObject_Name, '-1')
         LEFT OUTER JOIN Tables t                  ON t.Owner         = s.Owner       AND t.Table_Name           = s.segment_name
@@ -731,7 +738,7 @@ class DbaSchemaController < ApplicationController
       GROUP BY Owner, Segment_Name, Tablespace_Name, Segment_Type #{", Partition_Name" if @show_partitions }
       ) x
       ORDER BY x.MBytes DESC"
-      ].concat(where_values)
+      ].concat(where_values), modifier: modifier
 
     render_partial :list_objects
   end # objekte_nach_groesse
@@ -1500,6 +1507,7 @@ class DbaSchemaController < ApplicationController
     @owner      = params[:owner]
     @table_name = params[:table_name]
     @index_name = prepare_param(:index_name)
+    @blocksize = PanoramaConnection.db_blocksize                                # call only once for the request
 
     where_string = String.new
     where_values = []
@@ -1755,6 +1763,11 @@ class DbaSchemaController < ApplicationController
           i.cell_flash_cache  = i.sp_cell_flash_cache_count == 1 ? i.sp_cell_flash_cache  : "< #{i.sp_cell_flash_cache_count} different >"      if i.sp_cell_flash_cache_count > 0 && get_db_version >= '12.1'
         end
       end
+
+      i[:free_space_mb]       = calc_free_space_mb_index(i.avg_row_len, i.num_rows, i.pct_free, i.ini_trans, @blocksize, i.segment_blocks, unique: i.uniqueness == 'UNIQUE')
+      i[:free_space_pct]      = calc_free_space_pct_index(i.avg_row_len, i.num_rows, i.pct_free, i.ini_trans, @blocksize, i.size_mb, i.segment_blocks, unique: i.uniqueness == 'UNIQUE')
+      i[:comp_ratio]          = calc_compression_ratio(i.avg_row_len, i.num_rows, i.pct_free, i.ini_trans, @blocksize, i.size_mb, 'INDEX', i.segment_blocks, unique: i.uniqueness == 'UNIQUE')
+      i[:mbytes_uncompressed] = calc_mbytes_uncompressed(i.avg_row_len, i.num_rows, i.pct_free, i.ini_trans, @blocksize, i.size_mb, 'INDEX', i.segment_blocks, unique: i.uniqueness == 'UNIQUE')
     end
 
     render_partial :list_indexes
