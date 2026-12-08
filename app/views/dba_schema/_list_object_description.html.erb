@@ -78,6 +78,12 @@
      end
    end
 
+   title_add_filter = "\nfrom sys.Col_Usage$\nThis metric is incremented at each hard parse of a SQL statement that uses this column in a predicate.\nIt is not incremented for soft parses."
+   data_title_filter = proc do |rec|
+     "%t\n\nlast timestamp=#{localeDateTime(rec.timestamp)}"
+   end
+
+
 column_options =
 [
   {:caption=> 'Col.Name',          :data=>proc{|rec| rec.column_name},                         :title=> 'Column-Name'},
@@ -96,12 +102,12 @@ column_options =
   {:caption=> 'LOB segment',       :data=>proc{|rec| link_lob(rec)},                           :title=> 'Name of LOB segment for LOB columns'},
 ]
 
-   column_options << {:caption=> 'EQ',                :data=>proc{|rec| fn(rec.equality_preds)},                  :title=> 'Number of usage as equality predicate, from sys.Col_Usage$',       :data_title=>proc{|rec| "%t, last timestamp=#{localeDateTime(rec.timestamp)}"}} if get_db_version >= '11.2' && !PanoramaConnection.autonomous_database?
-   column_options << {:caption=> 'EQJ',               :data=>proc{|rec| fn(rec.equijoin_preds)},                  :title=> 'Number of usage as equi join predicate, from sys.Col_Usage$',      :data_title=>proc{|rec| "%t, last timestamp=#{localeDateTime(rec.timestamp)}"}} if get_db_version >= '11.2' && !PanoramaConnection.autonomous_database?
-   column_options << {:caption=> 'NEQJ',              :data=>proc{|rec| fn(rec.nonequijoin_preds)},               :title=> 'Number of usage as nonequi join predicate, from sys.Col_Usage$',   :data_title=>proc{|rec| "%t, last timestamp=#{localeDateTime(rec.timestamp)}"}} if get_db_version >= '11.2' && !PanoramaConnection.autonomous_database?
-   column_options << {:caption=> 'Range',             :data=>proc{|rec| fn(rec.range_preds)},                     :title=> 'Number of usage as range predicate, from sys.Col_Usage$',          :data_title=>proc{|rec| "%t, last timestamp=#{localeDateTime(rec.timestamp)}"}} if get_db_version >= '11.2' && !PanoramaConnection.autonomous_database?
-   column_options << {:caption=> 'Like',              :data=>proc{|rec| fn(rec.like_preds)},                      :title=> 'Number of usage as like predicate, from sys.Col_Usage$',           :data_title=>proc{|rec| "%t, last timestamp=#{localeDateTime(rec.timestamp)}"}} if get_db_version >= '11.2' && !PanoramaConnection.autonomous_database?
-   column_options << {:caption=> 'Null',              :data=>proc{|rec| fn(rec.null_preds)},                      :title=> 'Number of usage as null predicate, from sys.Col_Usage$',           :data_title=>proc{|rec| "%t, last timestamp=#{localeDateTime(rec.timestamp)}"}} if get_db_version >= '11.2' && !PanoramaConnection.autonomous_database?
+   column_options << {:caption=> 'EQ',                :data=>proc{|rec| fn(rec.equality_preds)},                  :title=> "Number of usage as equality predicate#{title_add_filter}",       data_title: data_title_filter} if get_db_version >= '11.2' && !PanoramaConnection.autonomous_database?
+   column_options << {:caption=> 'EQJ',               :data=>proc{|rec| fn(rec.equijoin_preds)},                  :title=> "Number of usage as equi join predicate#{title_add_filter}",      data_title: data_title_filter} if get_db_version >= '11.2' && !PanoramaConnection.autonomous_database?
+   column_options << {:caption=> 'NEQJ',              :data=>proc{|rec| fn(rec.nonequijoin_preds)},               :title=> "Number of usage as nonequi join predicate#{title_add_filter}",   data_title: data_title_filter} if get_db_version >= '11.2' && !PanoramaConnection.autonomous_database?
+   column_options << {:caption=> 'Range',             :data=>proc{|rec| fn(rec.range_preds)},                     :title=> "Number of usage as range predicate#{title_add_filter}",          data_title: data_title_filter} if get_db_version >= '11.2' && !PanoramaConnection.autonomous_database?
+   column_options << {:caption=> 'Like',              :data=>proc{|rec| fn(rec.like_preds)},                      :title=> "Number of usage as like predicate#{title_add_filter}",           data_title: data_title_filter} if get_db_version >= '11.2' && !PanoramaConnection.autonomous_database?
+   column_options << {:caption=> 'Null',              :data=>proc{|rec| fn(rec.null_preds)},                      :title=> "Number of usage as null predicate#{title_add_filter}",           data_title: data_title_filter} if get_db_version >= '11.2' && !PanoramaConnection.autonomous_database?
 %>
 
 <%= gen_slickgrid(@columns, column_options, {

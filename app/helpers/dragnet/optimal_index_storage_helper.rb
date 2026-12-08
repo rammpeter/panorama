@@ -52,7 +52,7 @@ FROM (
             FROM   Indexes i
             JOIN   All_Tables t ON t.Owner = i.Table_Owner AND t.Table_Name = i.Table_Name
             JOIN   Segments seg ON seg.Owner = i.Owner AND seg.Segment_Name = i.Index_Name
-            JOIN   (SELECT ic.Index_Owner, ic.Index_Name, SUM(tc.Avg_Col_Len) Avg_Col_Len
+            JOIN   (SELECT ic.Index_Owner, ic.Index_Name, SUM(DECODE(tc.Avg_Col_Len, 0, 1, tc.Avg_Col_Len)) Avg_Col_Len
                     FROM   Ind_Columns ic
                     JOIN   Indexes i      ON i.Owner = ic.Index_Owner AND i.Index_Name = ic.Index_Name
                     JOIN   Tab_Columns tc ON tc.Owner = i.Table_Owner AND tc.Table_Name = i.Table_Name AND tc.Column_Name = ic.Column_Name
@@ -67,8 +67,8 @@ WHERE MBytes > ?
 ORDER BY NVL(Avg_Col_Len, 5) * Num_Rows * Num_Rows/Distinct_Keys DESC NULLS LAST",
             :parameter=>[
               {:name=> 'Min. rows/key', :size=>8, :default=>3, :title=>t(:dragnet_helper_2_param_1_hint, :default=> 'Minimum number of index rows per DISTINCT Key') },
-              {:name=>t(:dragnet_helper_2_param_2_name, :default=> 'Threshold for index size (MB)'), :size=>8, :default=>10, :title=>t(:dragnet_helper_2_param_2_hint, :default=> 'Selection of indexes excessing given size limit in MB') },
               {:name=>t(:dragnet_helper_2_param_3_name, :default=> 'Minimum avg. column length'), :size=>8, :default=>3, :title=>t(:dragnet_helper_2_param_3_hint, :default=> 'Minimum average size of column(s) in bytes to be worth to compress') },
+              {:name=>t(:dragnet_helper_2_param_2_name, :default=> 'Threshold for index size (MB)'), :size=>8, :default=>10, :title=>t(:dragnet_helper_2_param_2_hint, :default=> 'Selection of indexes excessing given size limit in MB') },
             ]
         },
         {
