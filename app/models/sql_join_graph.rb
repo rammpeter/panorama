@@ -46,6 +46,7 @@ class SqlJoinGraph
     @usings     = []                                                            # [join clause ctx, block]
     @push_downs = []                                                            # filters for one column of a node, to show also in inline views / WITH clauses
     @node_by_from_item = {}
+    @from_item_of_node = {}.compare_by_identity                                 # Node => from item ctx, by identity because Node is a mutable Struct
     @block_by_ctx = {}
     @groups     = []
     @group_of_block = {}.compare_by_identity                                    # Block => innermost SetGroup, by identity because Block is a mutable Struct
@@ -91,6 +92,9 @@ class SqlJoinGraph
         attribs << "tooltip=\"#{dot_escape(e[:labels].join("\n"))}\""
       end
       attribs << 'style=dashed'                 if e[:outer]
+      attribs << 'taillabel="(+)"'              if e[:optional].include?(e[:from])  # optional side of the outer join
+      attribs << 'headlabel="(+)"'              if e[:optional].include?(e[:to])
+      attribs << 'labelfontsize=9'              unless e[:optional].empty?
       attribs << 'style=dotted dir=forward'     if e[:kind] == :link
       attribs << "ltail=cluster_#{e[:ltail]}"   if e[:ltail]
       dot << "  #{e[:from]} -> #{e[:to]} [#{attribs.join(' ')}];\n"
@@ -303,7 +307,10 @@ class SqlJoinGraph
     node = Node.new("n#{@nodes.count + 1}", block, name, tab_alias ? token_text(tab_alias) : nil, kind, {}, [])
     @nodes << node
     block&.nodes&.<< node
-    @node_by_from_item[ctx] = node if ctx
+    if ctx
+      @node_by_from_item[ctx] = node
+      @from_item_of_node[node] = ctx
+    end
     node
   end
 
@@ -328,10 +335,14 @@ class SqlJoinGraph
         outer = cond.source == :outer_on || text['(+)']
         simple = simple_comparison(from_idx, to_idx, cond.block)
         if simple
-          add_edge(endpoint(simple[0]), endpoint(simple[2]), :join, simple[1], outer: outer)
+          optional = outer ? [simple[0], simple[2]].select { |r| optional_side?(r, cond, text) }.map { |r| endpoint(r) } : []
+          add_edge(endpoint(simple[0]), endpoint(simple[2]), :join, simple[1], outer: outer, optional: optional)
         else                                                                    # complex condition: own node connected with all attributes
           cond_node = new_node(nil, cond.block, kind: :condition, name: text)
-          refs.each { |r| add_edge(endpoint(r), cond_node.id, :join, nil, outer: outer) }
+          refs.each do |r|
+            optional = outer && optional_side?(r, cond, text) ? [endpoint(r)] : []
+            add_edge(endpoint(r), cond_node.id, :join, nil, outer: outer, optional: optional)
+          end
         end
       elsif nodes.count == 1                                                    # filter condition for one table
         node = nodes[0]
@@ -357,11 +368,46 @@ class SqlJoinGraph
     left_item = join_clause && find_descendant(join_clause, @parser_class::TableReferenceFromItemContext)
     left = left_item && @node_by_from_item[left_item]
     return unless left && right && left != right
+    outer = join_ctx.is_a?(@parser_class::OuterJoinClauseContext)
     join_ctx.qualifiedName.each do |q|
       column = token_text(q)
-      add_edge(endpoint(ColumnRef.new(left, column)), endpoint(ColumnRef.new(right, column)), :join, 'USING',
-               outer: join_ctx.is_a?(@parser_class::OuterJoinClauseContext))
+      from   = endpoint(ColumnRef.new(left, column))
+      to     = endpoint(ColumnRef.new(right, column))
+      optional = []
+      if outer
+        optional << to   if [:left, :full].include?(outer_join_type(join_ctx))
+        optional << from if [:right, :full].include?(outer_join_type(join_ctx))
+      end
+      add_edge(from, to, :join, 'USING', outer: outer, optional: optional)
     end
+  end
+
+  # Is the column on the optional side of an outer join, i.e. the side that is filled with NULL if no row matches?
+  # Oracle syntax: column marked with (+), ANSI syntax: side of the outer join by LEFT / RIGHT / FULL
+  def optional_side?(ref, cond, text)
+    if text['(+)']
+      qualifier = ref.node.alias || ref.node.name.split('.').last
+      return text.match?(/(?<![\w$#".])#{Regexp.escape(qualifier)}\s*\.\s*#{Regexp.escape(ref.column)}\s*\(\s*\+\s*\)/i)
+    end
+    return false unless cond.source == :outer_on
+    join_ctx = cond.ctx.getParent
+    join_ctx = join_ctx.getParent until join_ctx.nil? || join_ctx.is_a?(@parser_class::OuterJoinClauseContext)
+    return false if join_ctx.nil?
+    from_item = @from_item_of_node[ref.node]
+    joined    = !from_item.nil? && inside?(from_item, join_ctx)                 # table is part of the joined item right of LEFT / RIGHT / FULL JOIN
+    case outer_join_type(join_ctx)
+    when :full  then true
+    when :right then !joined
+    else joined
+    end
+  end
+
+  # @return [Symbol] :left, :right or :full
+  def outer_join_type(join_ctx)
+    type = join_ctx.outerJoinType
+    return :full  if type&.K_FULL
+    return :right if type&.K_RIGHT
+    :left
   end
 
   # Order the attribute rows of the tables to avoid crossing edges (barycenter heuristic):
@@ -662,11 +708,13 @@ class SqlJoinGraph
     node || new_node(nil, block, kind: :placeholder, name: '(no table)')
   end
 
-  def add_edge(from, to, kind, label, outer: false, ltail: nil)
+  # @param optional [Array] endpoints at the optional side of an outer join, marked with (+) at the end of the edge
+  def add_edge(from, to, kind, label, outer: false, ltail: nil, optional: [])
     key = kind == :join ? [from, to].sort + [kind] : [from, to, kind, ltail]
-    edge = @edges[key] ||= { from: from, to: to, kind: kind, labels: [], outer: false, ltail: ltail }
+    edge = @edges[key] ||= { from: from, to: to, kind: kind, labels: [], outer: false, ltail: ltail, optional: [] }
     edge[:labels] << label if label && !edge[:labels].include?(label)
     edge[:outer] ||= outer
+    edge[:optional] |= optional
   end
 
   def cluster_label(block, title)

@@ -39,7 +39,7 @@ class SqlJoinGraphTest < ActiveSupport::TestCase
     assert node_label(dot, 't1')['>x&#160;&#160;<FONT COLOR="#1f4e9c">= 5</FONT>'], 'Unqualified filter for single table'
 
     assert_match(/n\d+:a\d+ -> n\d+:a\d+ \[label="=" tooltip="="\]/, dot,              'Join between attributes')
-    assert_match(/n\d+:a\d+ -> n\d+:a\d+ \[label="=" tooltip="=" style=dashed\]/, dot, 'Outer join between attributes')
+    assert_match(/n\d+:a\d+ -> n\d+:a\d+ \[label="=" tooltip="=" style=dashed (tail|head)label="\(\+\)"/, dot, 'Outer join between attributes')
     assert dot['label="e.sal BETWEEN s.losal AND s.hisal"'],            'BETWEEN must not be split at its AND'
     assert dot['label="e.job = \'CLERK\' OR d.dname = \'SALES\'"'],     'Parentheses around OR removed'
     assert dot['label="EXISTS (…)"'],                                   'Link from subquery'
@@ -57,6 +57,26 @@ class SqlJoinGraphTest < ActiveSupport::TestCase
 
     objects = SqlJoinGraph.build('SELECT * FROM "SYS"."USER$" u, remote_tab@db_link r WHERE r.x = u.x')[:objects].map { |o| [o[:owner], o[:name]] }
     assert_equal [['SYS', 'USER$']], objects,                           'Quoted names normalized, DB link not linked'
+  end
+
+  # Edges between tables as "from -> to (+)-marks", e.g. "a -> b head" for (+) at the end of b
+  def outer_join_marks(sql)
+    dot   = SqlJoinGraph.build(sql)[:dot]
+    names = {}
+    dot.scan(/(n\d+) \[label=<.*?<B>([^<]+)<\/B>/) { |id, name| names[id] = name }
+    dot.scan(/^  (n\d+)(?::a\d+)? -> (n\d+)(?::a\d+)? \[(.*)\];/).map do |from, to, attribs|
+      marks = %w[tail head].select { |side| attribs["#{side}label=\"(+)\""] }
+      "#{names[from] || 'condition'} -> #{names[to] || 'condition'}#{" #{marks.join(' ')}" unless marks.empty?}"
+    end.sort
+  end
+
+  test "outer join marked with (+) at the optional side" do
+    assert_equal ['b -> a tail', 'c -> b', 'd -> a head', 'e -> a tail head'],
+                 outer_join_marks("SELECT * FROM a LEFT OUTER JOIN b JOIN c ON c.id = b.id ON b.id = a.id RIGHT JOIN d ON d.x = a.x FULL OUTER JOIN e ON e.y = a.y")
+    assert_equal ['a -> b head', 'a -> condition', 'b -> condition tail'],
+                 outer_join_marks("SELECT * FROM a, b WHERE a.id = b.id(+) AND b.y(+) || 'x' = a.z")
+    assert_equal ['a -> b head'], outer_join_marks("SELECT * FROM a x LEFT JOIN b y USING (id)")
+    assert_equal ['a -> b tail'], outer_join_marks("SELECT * FROM a x RIGHT JOIN b y USING (id)")
   end
 
   test "deeply nested parse tree without stack overflow" do
