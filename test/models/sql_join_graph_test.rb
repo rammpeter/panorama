@@ -59,6 +59,26 @@ class SqlJoinGraphTest < ActiveSupport::TestCase
     assert_equal [['SYS', 'USER$']], objects,                           'Quoted names normalized, DB link not linked'
   end
 
+  test "deeply nested parse tree without stack overflow" do
+    n   = 2000
+    sql = "SELECT #{(1..n).map { |i| "t.c#{i}" }.join(' || ')} FROM t JOIN u ON u.id = t.id WHERE #{(1..n).map { |i| "t.x#{i} = #{i}" }.join(' AND ')}"
+    dot = SqlJoinGraph.build(sql)[:dot]
+    assert node_label(dot, 't')["x#{n}"],                               'Last filter of long condition'
+  end
+
+  test "num rows below table name" do
+    passed = nil
+    dot = SqlJoinGraph.build(SQL) do |objects|
+      passed = objects
+      { objects.find { |o| o[:owner].nil? && o[:name] == 'EMP' }[:id] => { num_rows: '1.234', last_analyzed: '01.12.2026 10:00:00' } }
+    end[:dot]
+    assert passed.map { |o| o[:name] }.include?('DEPT'),                 "Objects passed to block: #{passed}"
+    assert node_label(dot, 'emp')['Num. rows: 1.234'],                  'Num. rows of table'
+    assert node_label(dot, 'emp')['TOOLTIP="Number of rows of table at last analyze date 01.12.2026 10:00:00"'], 'Tooltip with last analyzed'
+    assert_nil node_label(dot, 'dept')['Num. rows'],                    'No num. rows without value'
+    assert_nil SqlJoinGraph.build(SQL)[:dot]['Num. rows'],              'No num. rows without block'
+  end
+
   test "build join graph for DML statements" do
     dot = SqlJoinGraph.build("UPDATE ship_order_asgmt SET id_loading = :1, ts_upd = SYSDATE
                               WHERE id_order IN (SELECT id_ref_3 FROM pa_package WHERE id_site = :3 AND stat <= '70') AND id_site = :5")[:dot]

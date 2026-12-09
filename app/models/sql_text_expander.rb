@@ -2,9 +2,10 @@
 class SqlTextExpander
   MAX_DEPTH = 20                                                                # Maximum nesting level of views to expand
 
-  # Expand a SQL statement by DBMS_UTILITY.expand_sql_text
-  # If DBMS_UTILITY.expand_sql_text fails with any error (e.g. ORA-24256 because of missing privileges or not existing objects)
-  # then the own implementation by IslandSQL parser is used, that replaces synonyms and views as far as possible
+  # Expand a SQL statement by the own implementation by IslandSQL parser, that replaces synonyms and views as far as possible
+  # but keeps the structure of the statement (ANSI joins, OFFSET / FETCH etc.)
+  # DBMS_UTILITY.expand_sql_text is used only as fallback if the own implementation fails with any error,
+  # because it transforms each ANSI join and row limiting clause into separate inline views
   # Unqualified object names are resolved in the schema of the current Panorama user by DBMS_UTILITY.expand_sql_text
   # @param [String] sql_text The SQL statement to expand
   # @param [String] parsing_schema Schema for resolution of unqualified object names in own implementation, default is current schema
@@ -12,11 +13,11 @@ class SqlTextExpander
   def self.expand(sql_text, parsing_schema: nil)
     return nil if sql_text.nil?
     begin
-      expand_by_dbms_utility(sql_text)
-    rescue Exception => e
-      Rails.logger.info('SqlTextExpander.expand') { "DBMS_UTILITY.expand_sql_text failed, using own implementation instead: #{e.message[/ORA-\d+.*/] || e.message.lines.first}" }
       parsing_schema ||= PanoramaConnection.sql_select_one "SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL"
       new.expand_by_parser(sql_text, parsing_schema)
+    rescue Exception => e
+      Rails.logger.info('SqlTextExpander.expand') { "Own implementation failed, using DBMS_UTILITY.expand_sql_text instead: #{e.message[/ORA-\d+.*/] || e.message.lines.first}" }
+      expand_by_dbms_utility(sql_text)
     end
   end
 
@@ -84,11 +85,16 @@ class SqlTextExpander
 
   private
 
-  # Call block for ctx and all descendants
-  def find_contexts(ctx, &block)
-    return unless ctx.is_a?(org.antlr.v4.runtime.ParserRuleContext)
-    block.call(ctx)
-    (0...ctx.getChildCount).each { |i| find_contexts(ctx.getChild(i), &block) }
+  # Call block for ctx and all descendants in pre-order
+  # Explicit stack instead of recursion, because deeply nested parse trees (e.g. long expressions) would cause a StackOverflowError
+  def find_contexts(ctx)
+    stack = [ctx]
+    until stack.empty?
+      current = stack.pop
+      next unless current.is_a?(org.antlr.v4.runtime.ParserRuleContext)
+      yield current
+      (current.getChildCount - 1).downto(0) { |i| stack << current.getChild(i) }
+    end
   end
 
   # Get the SqlName contexts of [owner.]name if the query table expression references a local object
@@ -121,8 +127,9 @@ class SqlTextExpander
       when 'VIEW'
         return text if path.count + visited.count > MAX_DEPTH
         view_text = view_text(obj[:owner], obj[:name])
-        return text if view_text.nil?
-        return "(#{expand_by_parser(view_text.strip, obj[:owner], path + visited)})"
+        return "(#{expand_by_parser(view_text.strip, obj[:owner], path + visited)})" if view_text
+        expanded = view_expanded_by_dbms_utility(obj[:owner], obj[:name])     # view text not readable, expand only this view by Oracle
+        return expanded ? "(#{expanded})" : text
       else
         return text
       end
@@ -158,6 +165,16 @@ class SqlTextExpander
     when 'VIEW'
       @objects[key] = { owner: obj['owner'], name: name, type: 'VIEW' }
     end
+  end
+
+  # Expand a single view by DBMS_UTILITY.expand_sql_text if its text is not readable from DBA_Views
+  # @return [String] the expanded SQL text of the view or nil if not possible
+  def view_expanded_by_dbms_utility(owner, view_name)
+    return nil if PanoramaConnection.db_version < '12.1'                        # WITH FUNCTION requires 12.1
+    self.class.expand_by_dbms_utility("SELECT * FROM #{quote_name(owner)}.#{quote_name(view_name)}")&.strip
+  rescue Exception => e
+    Rails.logger.info('SqlTextExpander.view_expanded_by_dbms_utility') { "#{owner}.#{view_name} not expanded: #{e.message[/ORA-\d+.*/] || e.message.lines.first}" }
+    nil
   end
 
   # Oracle maintained views may have no Text but only Text_VC, which is truncated at 4000 characters

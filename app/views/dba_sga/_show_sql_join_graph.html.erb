@@ -22,7 +22,7 @@
   caption << "</select>"
   caption << "</div>"
 
-  caption << "<div class=\"flex-row-element\" style=\"font-weight: normal;\" title=\"Replace views and synonyms by their SQL text before analysis.\nUsing DBMS_UTILITY.expand_sql_text or an own implementation if this fails.\">Views: "
+  caption << "<div class=\"flex-row-element\" style=\"font-weight: normal;\" title=\"Replace views and synonyms by their SQL text before analysis.\nUsing an own implementation or DBMS_UTILITY.expand_sql_text if this fails.\">Views: "
   caption << "<select onchange=\"refresh_join_graph_#{@current_update_area}({ expand: this.value});\">"
   caption << "<option value=\"1\"#{@expand ? ' selected' : ''}>Expanded</option>"
   caption << "<option value=\"0\"#{@expand ? '' : ' selected'}>As in SQL text</option>"
@@ -77,6 +77,10 @@
                     dot = graphviz_order_port_rows(viz, dot);
                 }
                 $('#<%= @current_update_area %>_graphviz').html(viz.renderSVGElement(dot));
+                // Links with HREF="#" exist only for tooltips (e.g. num rows), so no pointer cursor
+                $('#<%= @current_update_area %>_graphviz a').filter(function(){
+                    return (this.getAttribute('href') || this.getAttributeNS('http://www.w3.org/1999/xlink', 'href')) === '#';
+                }).css('cursor', 'default');
                 // Table names are linked by HREF="#<node id>", show the object description below the graph
                 $('#<%= @current_update_area %>_graphviz a').on('click', function(event){
                     event.preventDefault();

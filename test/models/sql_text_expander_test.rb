@@ -1,4 +1,5 @@
 require 'test_helper'
+require 'minitest/mock'
 
 class SqlTextExpanderTest < ActiveSupport::TestCase
 
@@ -25,6 +26,16 @@ class SqlTextExpanderTest < ActiveSupport::TestCase
       PanoramaConnection.sql_execute "CREATE VIEW V_EXP1 AS SELECT ID, Name FROM T_EXP WHERE ID > 0"
       expanded_sql = SqlTextExpander.expand("SELECT * FROM V_EXP1")
       assert_match(/T_EXP/i, expanded_sql, "View V_EXP1 should be replaced by its SQL text")
+
+      # Structure of the statement is kept by own implementation
+      expanded_sql = SqlTextExpander.expand("SELECT a.ID FROM V_EXP1 a JOIN T_EXP b ON b.ID = a.ID ORDER BY a.ID FETCH FIRST 5 ROWS ONLY")
+      assert_match(/JOIN T_EXP b ON b.ID = a.ID ORDER BY a.ID FETCH FIRST 5 ROWS ONLY\z/i, expanded_sql, 'ANSI join and FETCH kept')
+
+      # DBMS_UTILITY.expand_sql_text is used if own implementation fails
+      SqlTextExpander.stub(:new, -> { raise 'Simulated error' }) do
+        expanded_sql = SqlTextExpander.expand("SELECT * FROM V_EXP1")
+        assert_match(/"T_EXP"/i, expanded_sql, "Fallback to DBMS_UTILITY.expand_sql_text")
+      end
     ensure
       expander_test_objects.each { |type, name| drop_object_if_exists(type, name) }
     end
@@ -32,11 +43,11 @@ class SqlTextExpanderTest < ActiveSupport::TestCase
     # SYS.USER$ is protected on autonomous DB, so views based on it cannot be expanded there
     unless PanoramaConnection.autonomous_database?
       expanded_sql = SqlTextExpander.expand("SELECT * FROM SYS.DBA_Users")
-      assert expanded_sql['"SYS"."USER$"'], "View DBA_Users should be replaced by its SQL text, but is #{expanded_sql}"
+      assert_match(/USER\$/i, expanded_sql, "View DBA_Users should be replaced by its SQL text")
     end
   end
 
-  test "expand by parser if DBMS_UTILITY fails" do
+  test "expand by parser" do
     return if get_db_version < '12.1'                                           # WITH FUNCTION requires 12.1
     expander_test_objects.each { |type, name| drop_object_if_exists(type, name) }
     begin
@@ -44,7 +55,7 @@ class SqlTextExpanderTest < ActiveSupport::TestCase
       PanoramaConnection.sql_execute "CREATE VIEW V_EXP1 AS SELECT ID, Name FROM T_EXP WHERE ID > 0"
       PanoramaConnection.sql_execute "CREATE VIEW V_EXP2 AS SELECT v.ID FROM V_EXP1 v"
 
-      # DBMS_UTILITY.expand_sql_text fails because of the not existing table
+      # Not existing table is kept, DBMS_UTILITY.expand_sql_text would fail here
       expanded_sql = SqlTextExpander.expand("SELECT x.ID FROM V_EXP2 x JOIN Not_Existing_XY n ON n.ID = x.ID")
       assert_match(/FROM \(SELECT v.ID FROM \(SELECT ID, Name FROM T_EXP WHERE ID > 0\) v\) x JOIN Not_Existing_XY n/i, expanded_sql)
 

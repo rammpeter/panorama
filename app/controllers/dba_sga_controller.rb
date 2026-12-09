@@ -2835,7 +2835,9 @@ END;
       end
     end
 
-    result          = SqlJoinGraph.build(sql_text, rankdir: @rankdir)
+    result = SqlJoinGraph.build(sql_text, rankdir: @rankdir) do |objects|
+      join_graph_num_rows(objects, parsing_schema_name)
+    end
     @syntax_errors  = result[:syntax_errors]
     @digraph        = result[:dot]
     @graph_objects  = result[:objects]
@@ -2981,6 +2983,28 @@ END;
   # @param [String] dbid DBID of AWR or nil for SGA
   # @param [String] parsing_schema_name Parsing schema if already known, else determined from SGA or AWR
   # @return [Array] SQL text, parsing schema name
+  # Number of rows of all tables of the join graph, selected from DBA_Tables in one call
+  # @param objects [Array] Hash with :id, :owner (nil if not qualified), :name
+  # @param default_owner [String] owner for unqualified table names
+  # @return [Hash] node id => Hash with :num_rows (formatted number of rows) and :last_analyzed (formatted date)
+  def join_graph_num_rows(objects, default_owner)
+    keys = objects.map { |o| [o[:owner] || default_owner, o[:name]] }
+    pairs = keys.select { |owner, _name| owner }.uniq.first(1000)               # max. 1000 elements in IN list
+    return {} if pairs.empty?
+    num_rows = {}
+    sql_select_all(["SELECT Owner, Table_Name, Num_Rows, Last_Analyzed FROM DBA_Tables
+                     WHERE  (Owner, Table_Name) IN (#{pairs.map { '(?, ?)' }.join(', ')})
+                     AND    Num_Rows IS NOT NULL", *pairs.flatten]).each do |r|
+      num_rows[[r.owner, r.table_name]] = r
+    end
+    result = {}
+    objects.each_with_index do |o, i|
+      r = num_rows[keys[i]]
+      result[o[:id]] = { num_rows: fn(r.num_rows), last_analyzed: localeDateTime(r.last_analyzed) } if r
+    end
+    result
+  end
+
   def sql_text_for_analysis(sql_id, dbid, parsing_schema_name)
     if dbid
       sql_text = sql_select_one ["SELECT SQL_Text FROM DBA_Hist_SQLText WHERE DBID = ? AND SQL_ID = ?", dbid, sql_id]

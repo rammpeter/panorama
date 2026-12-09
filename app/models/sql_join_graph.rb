@@ -23,8 +23,12 @@ class SqlJoinGraph
   # @param sql_text [String] the SQL text
   # @return [Hash] { dot: String with the graph in DOT notation, syntax_errors: Array of Hash with :line, :column, :message,
   #                  objects: Array of Hash with :id, :owner, :name for the tables / views that are linked in the graph by HREF="#<id>" }
+  # @yield [objects] optional: called once with the tables / views of the graph (Array of Hash with :id, :owner, :name)
+  # @yieldreturn [Hash] node id => Hash with :num_rows (formatted number of rows) and :last_analyzed (formatted date), shown below the table name
   def self.build(sql_text, rankdir: 'LR')
-    new(sql_text).to_dot(rankdir)
+    graph = new(sql_text)
+    num_rows = block_given? ? (yield(graph.objects) || {}) : {}
+    graph.to_dot(rankdir, num_rows: num_rows)
   end
 
   def initialize(sql_text)
@@ -56,7 +60,14 @@ class SqlJoinGraph
     order_attributes
   end
 
-  def to_dot(rankdir)
+  # @return [Array] Hash with :id, :owner (nil if not qualified), :name for all tables / views of the graph in the local DB
+  def objects
+    @nodes.map { |n| (ref = object_reference(n)) && { id: n.id, owner: ref[0], name: ref[1] } }.compact
+  end
+
+  # @param num_rows [Hash] node id => Hash with :num_rows (formatted number of rows) and :last_analyzed (formatted date) of the table
+  def to_dot(rankdir, num_rows: {})
+    @num_rows = num_rows
     dot = String.new
     dot << "digraph sql {\n"
     dot << "  graph [rankdir=#{rankdir} compound=true bgcolor=lightyellow fontname=Helvetica fontsize=10];\n"
@@ -85,7 +96,6 @@ class SqlJoinGraph
       dot << "  #{e[:from]} -> #{e[:to]} [#{attribs.join(' ')}];\n"
     end
     dot << "}\n"
-    objects = @nodes.map { |n| (ref = object_reference(n)) && { id: n.id, owner: ref[0], name: ref[1] } }.compact
     { dot: dot, syntax_errors: @syntax_errors, objects: objects }
   end
 
@@ -204,7 +214,23 @@ class SqlJoinGraph
     group ? @blocks.select { |b| top_group(b).equal?(group) } : [block]
   end
 
-  def walk(ctx, block, link_node)
+  # Traverse the parse tree in pre-order with an explicit stack instead of recursion,
+  # because deeply nested parse trees (e.g. long expressions) would cause a StackOverflowError
+  def walk(root_ctx, root_block, root_link_node)
+    stack = [[root_ctx, root_block, root_link_node]]
+    until stack.empty?
+      ctx, block, link_node = stack.pop
+      block, link_node = walk_node(ctx, block, link_node)
+      (ctx.getChildCount - 1).downto(0) do |i|                                  # reverse order to process children in original order
+        child = ctx.getChild(i)
+        stack << [child, block, link_node] if child.is_a?(org.antlr.v4.runtime.ParserRuleContext)
+      end
+    end
+  end
+
+  # Process one context of the parse tree
+  # @return [Array] [block, link_node] for the children of the context
+  def walk_node(ctx, block, link_node)
     case ctx
     when @parser_class::QueryBlockContext
       block = new_block(ctx, block, link_node)
@@ -224,11 +250,7 @@ class SqlJoinGraph
       @conditions << Condition.new(ctx.cond, block, source) if ctx.cond
       @usings << [ctx, block] if ctx.K_USING
     end
-
-    (0...ctx.getChildCount).each do |i|
-      child = ctx.getChild(i)
-      walk(child, block, link_node) if child.is_a?(org.antlr.v4.runtime.ParserRuleContext)
-    end
+    [block, link_node]
   end
 
   def new_block(ctx, parent, link_node)
@@ -661,7 +683,19 @@ class SqlJoinGraph
     link  = ref ? " HREF=\"##{node.id}\" TITLE=\"Show description of #{html(ref.compact.join('.'))}\"" : ''   # click is handled by JS in view
     name  = "<B>#{html(truncate(title))}</B>"
     name  = "<FONT COLOR=\"#{LINK_COLOR}\">#{name}</FONT>" if ref                # linked name colored like links in Panorama
-    label << "<TR><TD BGCOLOR=\"#{bgcolor}\"#{link}>#{name}#{"&#160;#{html(node.alias)}" if node.alias}</TD></TR>"
+    name     = "#{name}#{"&#160;#{html(node.alias)}" if node.alias}"
+    num_rows = @num_rows&.[](node.id)
+    if num_rows
+      # Table name and num rows in one cell as inner table without padding, to keep the line spacing small
+      # TOOLTIP needs HREF to become effective, click and pointer cursor on "#" are suppressed by JS in view
+      tooltip = "Number of rows of table at last analyze date #{num_rows[:last_analyzed]}"
+      label << "<TR><TD BGCOLOR=\"#{bgcolor}\"><TABLE BORDER=\"0\" CELLBORDER=\"0\" CELLSPACING=\"0\" CELLPADDING=\"0\">"
+      label << "<TR><TD#{link}>#{name}</TD></TR>"
+      label << "<TR><TD HREF=\"#\" TOOLTIP=\"#{html(tooltip)}\"><FONT POINT-SIZE=\"8\">Num. rows: #{html(num_rows[:num_rows].to_s)}</FONT></TD></TR>"
+      label << '</TABLE></TD></TR>'
+    else
+      label << "<TR><TD BGCOLOR=\"#{bgcolor}\"#{link}>#{name}</TD></TR>"
+    end
     # Attribute and its filters in one cell, so edges can dock at the left or right side of the whole row
     node.attributes.each_value do |a|
       filters = a.filters.map { |f| "&#160;&#160;<FONT COLOR=\"#1f4e9c\">#{html(truncate(f))}</FONT>" }.join('<BR ALIGN="LEFT"/>')
@@ -702,13 +736,16 @@ class SqlJoinGraph
     (0...ctx.getChildCount).map { |i| ctx.getChild(i) }.find { |c| c.is_a?(clazz) }
   end
 
+  # First descendant of the class in pre-order, without recursion to avoid StackOverflowError for deep parse trees
   def find_descendant(ctx, clazz)
-    (0...ctx.getChildCount).each do |i|
-      child = ctx.getChild(i)
-      next unless child.is_a?(org.antlr.v4.runtime.ParserRuleContext)
-      return child if child.is_a?(clazz)
-      found = find_descendant(child, clazz)
-      return found if found
+    stack = [ctx]
+    until stack.empty?
+      current = stack.pop
+      return current if !current.equal?(ctx) && current.is_a?(clazz)
+      (current.getChildCount - 1).downto(0) do |i|
+        child = current.getChild(i)
+        stack << child if child.is_a?(org.antlr.v4.runtime.ParserRuleContext)
+      end
     end
     nil
   end
