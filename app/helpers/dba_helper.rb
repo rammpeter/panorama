@@ -80,7 +80,7 @@ module DbaHelper
   # Ermitteln des Betroffenen Objektes aus Parametern von v$session_wait
   def object_nach_wait_parameter(detail_update_area, instance, event, p1, p1raw, p1text, p2, p2raw, p2text, p3, p3raw, p3text)
     wordsize = PanoramaConnection.db_wordsize    # Wortbreite in Byte
-    result = "\n"
+    result = String.new("\n")
     case
     when (p1text=="file#" || p1text=="file number") && (p2text=="block#" || p2text=="first dba") then
       obj = object_nach_file_und_block(detail_update_area, p1, p2, instance)

@@ -94,7 +94,7 @@ Total hard parse time = #{fn(sql.loads * sql.avg_hard_parse_time_ms, 2)} ms, avg
                                duration_since_last_load: seconds_explain(PanoramaConnection.db_current_time - @sql.last_load_time)
   )
 
-  executions_title = "Number of executions"
+  executions_title = String.new("Number of executions")
   if @sql.executions.to_i > 1
     avg_exec_per_second = @sql.executions.to_f / (PanoramaConnection.db_current_time - @sql.last_load_time) rescue 0
     if avg_exec_per_second > 0
