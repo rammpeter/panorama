@@ -15,6 +15,27 @@ class PanoramaSamplerConfigTest < ActiveSupport::TestCase
     PanoramaSamplerConfig.add_config_entry(PanoramaSamplerConfig.new.get_cloned_config_hash.merge({name: 'test3', user: 'test3', owner: 'test3', password: 'test3'}))
   end
 
+  test "migrate config from legacy store key and legacy encryption" do
+    master_password = Panorama::Application.config.panorama_master_password
+    legacy_key      = "#{master_password}#{Panorama::Application.config.secret_key_base}".byteslice(0, 32)
+    legacy_password = ActiveSupport::MessageEncryptor.new(legacy_key).encrypt_and_sign('legacy_pw')
+    new_store_key   = PanoramaSamplerConfig.send(:client_info_store_key)
+    legacy_store_key = PanoramaSamplerConfig.send(:legacy_client_info_store_key)
+    assert !new_store_key[master_password.to_i(36).to_s],                 'Store key must not contain the master password encoded'
+
+    ClientInfoStore.delete(new_store_key)
+    ClientInfoStore.write(legacy_store_key, [{ id: 99, name: 'legacy', password: legacy_password }])
+    config_hash_array = PanoramaSamplerConfig.class_variable_get(:@@config_access_mutex).synchronize do
+      PanoramaSamplerConfig.send(:read_config_hash_array_from_store)
+    end
+    assert_equal ['legacy'], config_hash_array.map { |c| c[:name] }
+    assert !ClientInfoStore.exist?(legacy_store_key),                     'Legacy store key removed'
+    stored = ClientInfoStore.read(new_store_key)
+    assert_equal ['legacy_pw', false], Encryption.decrypt_value_with_legacy_info(stored[0][:password], master_password), 'Password encrypted again with current key'
+  ensure
+    PanoramaSamplerConfig.class_variable_set(:@@config_array, nil)             # read again from store in next tests
+  end
+
   test "validate" do
     original_master_password = Panorama::Application.config.panorama_master_password
     Panorama::Application.config.panorama_master_password = 'not_hugo' # awr_ash_snapshot_cycle requires this

@@ -26,6 +26,7 @@ class ClientInfoStore
   def self.read(key)              instance.read(key)          end
   def self.write(key, value)      instance.write(key, value)  end
   def self.exist?(key)            instance.exist?(key)        end
+  def self.delete(key)            instance.delete(key)        end
   def self.read_for_client_key(client_key, key, default: nil) instance.read_for_client_key(client_key, key, default: default) end
   def self.write_for_client_key(client_key, key, value, retries: 0) instance.write_for_client_key(client_key, key, value, retries: retries) end
   def self.update_for_client_key(client_key, key, default: nil, &block) instance.update_for_client_key(client_key, key, default: default, &block) end

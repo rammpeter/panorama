@@ -270,8 +270,7 @@ class PanoramaSamplerConfig
         if Panorama::Application.config.panorama_master_password.nil?
           @@config_array = []                                                     # No config to read if master password is not given
         else
-          config_hash_array = ClientInfoStore.read(client_info_store_key)  # get stored values as Hash
-          config_hash_array = [] if config_hash_array.nil?
+          config_hash_array = read_config_hash_array_from_store
           @@config_array = config_hash_array.map{|config_hash| PanoramaSamplerConfig.new(config_hash)} # Store instances in array
         end
       end
@@ -283,8 +282,7 @@ class PanoramaSamplerConfig
   def self.get_reduced_config_array_for_status_monitor
     retval = []
     @@config_access_mutex.synchronize do
-      config_hash_array = ClientInfoStore.read(client_info_store_key)  # get stored values as Hash
-      config_hash_array = [] if config_hash_array.nil?
+      config_hash_array = read_config_hash_array_from_store
 
       config_hash_array.each do |config_hash|
         retval << { id:                       config_hash[:id],
@@ -540,9 +538,56 @@ class PanoramaSamplerConfig
 
   private
 
+  # Key of the config in ClientInfoStore, derived from the master password by PBKDF2 so that the master password cannot be reconstructed from the key
+  # The key is used as file name in the file store, so it must not reveal the master password
   def self.client_info_store_key
-    raise "There was no Panorama master password given at server startup (config attribute PANORAMA_MASTER_PASSWORD)!" if Panorama::Application.config.panorama_master_password.nil?
-    "panorama_sampler_master_config_#{Panorama::Application.config.panorama_master_password.to_i(36)}_#{Panorama::Application.config.panorama_master_password.length}"
+    master_password = Panorama::Application.config.panorama_master_password
+    raise "There was no Panorama master password given at server startup (config attribute PANORAMA_MASTER_PASSWORD)!" if master_password.nil?
+    @@client_info_store_keys ||= {}
+    @@client_info_store_keys[master_password] ||= begin
+      hash = OpenSSL::PKCS5.pbkdf2_hmac(master_password, 'Panorama sampler master config', 100_000, 32, 'sha256')
+      "panorama_sampler_master_config_#{hash.unpack1('H*')}"
+    end
+  end
+
+  # Legacy key used until Panorama 2.19.30, the master password can be reconstructed from this key
+  def self.legacy_client_info_store_key
+    master_password = Panorama::Application.config.panorama_master_password
+    "panorama_sampler_master_config_#{master_password.to_i(36)}_#{master_password.length}"
+  end
+
+  # Read the config from ClientInfoStore, migrate the config stored with legacy key and legacy encrypted passwords
+  # Call inside Mutex.synchronize only
+  # @return [Array] Array of config Hashes
+  def self.read_config_hash_array_from_store
+    config_hash_array = ClientInfoStore.read(client_info_store_key)
+    migrated = false
+    if config_hash_array.nil? && ClientInfoStore.exist?(legacy_client_info_store_key)
+      config_hash_array = ClientInfoStore.read(legacy_client_info_store_key)
+      migrated = true
+      Rails.logger.info('PanoramaSamplerConfig.read_config_hash_array_from_store') { "Config moved from legacy key in ClientInfoStore to new key" }
+    end
+    config_hash_array = [] if config_hash_array.nil?
+
+    master_password = Panorama::Application.config.panorama_master_password
+    config_hash_array.each do |config_hash|
+      next if config_hash[:password].nil? || config_hash[:password] == ''
+      begin
+        password, legacy = Encryption.decrypt_value_with_legacy_info(config_hash[:password], master_password)
+        if legacy
+          config_hash[:password] = Encryption.encrypt_value(password, master_password)
+          migrated = true
+        end
+      rescue Exception => e
+        Rails.logger.error('PanoramaSamplerConfig.read_config_hash_array_from_store') { "Password of config ID=#{config_hash[:id]} cannot be decrypted: #{e.class} #{e.message}" }
+      end
+    end
+
+    if migrated
+      ClientInfoStore.write(client_info_store_key, config_hash_array)
+      ClientInfoStore.delete(legacy_client_info_store_key)
+    end
+    config_hash_array
   end
 
 

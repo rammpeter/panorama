@@ -32,8 +32,12 @@ module EnvHelper
   def initialize_client_key_cookie
     if cookies[:client_key]
       begin
-        Encryption.decrypt_value(cookies[:client_key], cookies[:client_salt]) # Test client_key-Cookie for possible decryption
-      rescue Exception => e
+        # Test client_key-Cookie for possible decryption
+        client_key, legacy = Encryption.decrypt_value_with_legacy_info(cookies[:client_key], cookies[:client_salt])
+        cookies[:client_key] = Encryption.encrypt_value(client_key, cookies[:client_salt]) if legacy # encrypt again with the current key, timeout is set below
+      # Discard the cookies only if they are really not decryptable, not for technical errors (e.g. ArgumentError from OpenSSL),
+      # otherwise the client loses its client_key and all its stored data like saved logins
+      rescue ActiveSupport::MessageEncryptor::InvalidMessage, ActiveSupport::MessageVerifier::InvalidSignature => e
         Rails.logger.error('EnvHelper.initialize_client_key_cookie') { "Exception #{e.message} while database_helper_decrypt_value(cookies[:client_key])" }
         cookies.delete(:client_key)                                            # Verwerfen des nicht entschlüsselbaren Cookies
         cookies.delete(:client_salt)

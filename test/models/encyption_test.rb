@@ -10,6 +10,23 @@ class EncryptionTest < ActiveSupport::TestCase
     assert_equal decrypted_value, value, "Decrypted value should be the same"
   end
 
+  test "decrypt value encrypted with legacy key" do
+    value = "This is a secret"
+    [100, 'hugo', 'a_master_password_longer_than_32_characters'].each do |salt|
+      # Legacy key until Panorama 2.19.30: salt + secret_key_base, truncated to 32 bytes by jruby-openssl before 0.19
+      legacy_key = "#{salt}#{Panorama::Application.config.secret_key_base}".byteslice(0, 32)
+      legacy_encrypted = ActiveSupport::MessageEncryptor.new(legacy_key).encrypt_and_sign(value)
+      assert_equal [value, true], Encryption.decrypt_value_with_legacy_info(legacy_encrypted, salt), "Legacy decryption for salt #{salt}"
+      assert_equal value, Encryption.decrypt_value(legacy_encrypted, salt)
+      assert Encryption.legacy_encrypted?(legacy_encrypted, salt)
+
+      encrypted = Encryption.encrypt_value(value, salt)
+      assert_equal [value, false], Encryption.decrypt_value_with_legacy_info(encrypted, salt), "Current decryption for salt #{salt}"
+      assert_raises(ActiveSupport::MessageEncryptor::InvalidMessage) { ActiveSupport::MessageEncryptor.new(legacy_key).decrypt_and_verify(encrypted) }
+    end
+    assert_raises(ActiveSupport::MessageEncryptor::InvalidMessage) { Encryption.decrypt_value(Encryption.encrypt_value(value, 'salt1'), 'salt2') }
+  end
+
   test "ssh keys" do
     assert_nothing_raised do
       Encryption.ssh_public_key

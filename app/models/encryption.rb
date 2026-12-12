@@ -19,15 +19,34 @@ class Encryption
   end
 
   # Client-spezifisches Verschlüsseln eines Wertes, Teil des secret liegt client-spezifisch als encrypted cookie im Browser des Clients
+  # @param raw_value [Object] the value to encrypt
+  # @param salt [String, Integer] client salt from cookie or Panorama master password
+  # @return [String] the encrypted value
   def self.encrypt_value(raw_value, salt)
-    crypt = ActiveSupport::MessageEncryptor.new(get_salted_encryption_key(salt))
-    crypt.encrypt_and_sign(raw_value)
+    ActiveSupport::MessageEncryptor.new(encryption_key(salt)).encrypt_and_sign(raw_value)
   end
 
   # Client specific decryption of value,  part of the key is located client specific as encrypted cookie in the browser of the client
+  # Values encrypted with the legacy key are also decrypted
+  # @return [Object] the decrypted value
   def self.decrypt_value(encrypted_value, salt)
-    crypt = ActiveSupport::MessageEncryptor.new(get_salted_encryption_key(salt))
-    crypt.decrypt_and_verify(encrypted_value)
+    decrypt_value_with_legacy_info(encrypted_value, salt)[0]
+  end
+
+  # Decrypt the value and tell if it was encrypted with the legacy key and should be encrypted again with encrypt_value
+  # @return [Array] [decrypted value, true if encrypted with legacy key]
+  def self.decrypt_value_with_legacy_info(encrypted_value, salt)
+    begin
+      return [ActiveSupport::MessageEncryptor.new(encryption_key(salt)).decrypt_and_verify(encrypted_value), false]
+    rescue ActiveSupport::MessageEncryptor::InvalidMessage, ActiveSupport::MessageVerifier::InvalidSignature
+      # try legacy key below
+    end
+    [ActiveSupport::MessageEncryptor.new(legacy_encryption_key(salt)).decrypt_and_verify(encrypted_value), true]
+  end
+
+  # Is the value encrypted with the legacy key, so it should be encrypted again with encrypt_value?
+  def self.legacy_encrypted?(encrypted_value, salt)
+    decrypt_value_with_legacy_info(encrypted_value, salt)[1]
   end
 
   def self.ssh_public_key
@@ -66,8 +85,17 @@ class Encryption
   end
 
   private
-  def self.get_salted_encryption_key(salt)
-    "#{salt}#{Panorama::Application.config.secret_key_base}"
+
+  # Key for aes-256-gcm (32 bytes) derived from salt and secret_key_base by HMAC-SHA256
+  # secret_key_base is a long random value, so HMAC is sufficient as key derivation function
+  def self.encryption_key(salt)
+    OpenSSL::HMAC.digest('SHA256', Panorama::Application.config.secret_key_base, "Panorama encryption key:#{salt}")
+  end
+
+  # Legacy key used until Panorama 2.19.30: salt + secret_key_base, truncated to 32 bytes by jruby-openssl before 0.19
+  # Only for decryption of values that are not yet encrypted again with encryption_key
+  def self.legacy_encryption_key(salt)
+    "#{salt}#{Panorama::Application.config.secret_key_base}".byteslice(0, 32)
   end
 
   def initialize
