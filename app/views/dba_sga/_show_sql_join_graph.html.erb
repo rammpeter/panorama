@@ -29,6 +29,13 @@
   caption << "</select>"
   caption << "</div>"
 
+  caption << "<div class=\"flex-row-element\" style=\"font-weight: normal;\" title=\"Merge inline views into the outer query block if all their used columns are unambiguously selected from their tables (no GROUP BY, DISTINCT, ROWNUM etc.).\nThe tables of a merged inline view are shown directly with the join conditions, the origin is shown as tooltip above the columns of the table.\">Inline views: "
+  caption << "<select onchange=\"refresh_join_graph_#{@current_update_area}({ merge_views: this.value});\">"
+  caption << "<option value=\"1\"#{@merge_views ? ' selected' : ''}>Merged</option>"
+  caption << "<option value=\"0\"#{@merge_views ? '' : ' selected'}>Separate</option>"
+  caption << "</select>"
+  caption << "</div>"
+
   caption << "<div class=\"flex-row-element\" style=\"font-weight: normal;\" title=\"Zoom the graph. 'Fit to width' shrinks the graph to the window width, use zoom levels to read the details.\">Zoom: "
   caption << "<select onchange=\"zoom_join_graph_#{@current_update_area}(this.value);\">"
   caption << "<option value=\"fit\" selected>Fit to width</option>"
@@ -39,7 +46,8 @@
   caption << "</div>"
 %>
 
-<%= render_page_caption(caption.html_safe) %>
+<%# Line feeds occur only in the title attributes, as entity they are not replaced by <br> in render_page_caption %>
+<%= render_page_caption(caption.gsub("\n", '&#10;').html_safe) %>
 
 <% if @expand_error %>
   <div style="color: red;">
@@ -117,7 +125,8 @@
             dbid:         '<%= @dbid %>',
             parsing_schema_name: '<%= @parsing_schema_name %>',
             rankdir:      '<%= @rankdir %>',
-            expand:       '<%= @expand ? 1 : 0 %>'
+            expand:       '<%= @expand ? 1 : 0 %>',
+            merge_views:  '<%= @merge_views ? 1 : 0 %>'
         };
         ajax_html('<%= @current_update_area %>', 'dba_sga', 'show_sql_join_graph', {...current, ...changes});
     }

@@ -163,8 +163,10 @@ class DbaSgaControllerTest < ActionDispatch::IntegrationTest
   test "show_sql_join_graph with xhr: true" do
     ['LR', 'TB'].each do |rankdir|
       ['1', '0'].each do |expand|
-        post '/dba_sga/show_sql_join_graph' , params: {format: :html, sql_id: @sga_sql_id, rankdir: rankdir, expand: expand, update_area: :hugo }
-        assert_response :success
+        ['1', '0'].each do |merge_views|
+          post '/dba_sga/show_sql_join_graph' , params: {format: :html, sql_id: @sga_sql_id, rankdir: rankdir, expand: expand, merge_views: merge_views, update_area: :hugo }
+          assert_response :success
+        end
       end
     end
   end

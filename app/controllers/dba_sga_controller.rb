@@ -2824,6 +2824,7 @@ END;
     @rankdir              = prepare_param :rankdir, default: 'LR'
     raise "Unsupported value for rankdir" unless ['LR', 'TB'].include? @rankdir
     @expand               = prepare_param(:expand, default: '1') == '1'
+    @merge_views          = prepare_param(:merge_views, default: '1') == '1'
 
     sql_text, parsing_schema_name = sql_text_for_analysis(@sql_id, @dbid, @parsing_schema_name)
     @expand_error = nil
@@ -2835,7 +2836,7 @@ END;
       end
     end
 
-    result = SqlJoinGraph.build(sql_text, rankdir: @rankdir) do |objects|
+    result = SqlJoinGraph.build(sql_text, rankdir: @rankdir, merge_inline_views: @merge_views) do |objects|
       join_graph_num_rows(objects, parsing_schema_name)
     end
     @syntax_errors  = result[:syntax_errors]

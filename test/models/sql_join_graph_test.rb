@@ -79,6 +79,44 @@ class SqlJoinGraphTest < ActiveSupport::TestCase
     assert_equal ['a -> b tail'], outer_join_marks("SELECT * FROM a x RIGHT JOIN b y USING (id)")
   end
 
+  test "merge inline views into outer query block" do
+    dot = SqlJoinGraph.build("SELECT o.id FROM orders o
+                              JOIN (/* View SCOTT.V_CUST */ SELECT c.id cust_id, a.city FROM customer c JOIN address a ON a.id = c.addr_id WHERE c.active = 1) v ON v.cust_id = o.cust_id
+                              WHERE v.city = 'X'")[:dot]
+    assert_nil dot['Inline view'],                                      "Merged inline view has no own cluster: #{dot}"
+    assert_match(/n\d+:a\d+ -> n\d+:a\d+ \[label="="/, dot,                'Join edges')
+    customer = node_label(dot, 'customer')
+    assert customer['tooltip="Merged from view SCOTT.V_CUST into the outer query block (view inlining)"'], "Node tooltip with view name: #{customer}"
+    assert customer['TITLE="Show description of CUSTOMER"'],           "Link only with description hint: #{customer}"
+    assert customer['>id</TD>'] || customer['>id<'],                    "Join column of inline view mapped to table column: #{customer}"
+    assert node_label(dot, 'address')['= &#39;X&#39;'],                 'Filter on inline view column moved to table column'
+    assert dot['active = 1'] || dot['= 1'],                             'Filter inside inline view kept'
+    assert_equal 1, dot.scan('subgraph cluster_').count,                'Only the main query block remains'
+
+    # Nested views: tooltip shows the whole chain
+    dot = SqlJoinGraph.build("SELECT o.id FROM orders o
+                              JOIN (/* View S.V1 */ SELECT c.id cust_id, a.city FROM customer c JOIN (/* View S.V2 */ SELECT * FROM address) a ON a.id = c.addr_id) v ON v.cust_id = o.cust_id")[:dot]
+    assert node_label(dot, 'address')['tooltip="Merged from view S.V2 into the outer query block (view inlining)\\nMerged from view S.V1'], 'Chain of nested views'
+    assert_equal 1, dot.scan('subgraph cluster_').count,                'Nested views merged'
+
+    # Quoted column names in view text: filter is shown only once without leading column
+    dot = SqlJoinGraph.build("SELECT SQL_ID FROM (/* View SYS.V_$SQL */ select \"SQL_ID\",\"SQL_TEXT\" from v$sql) v$sql WHERE SQL_Text LIKE '%seg$%'")[:dot]
+    assert_equal 1, dot.scan('LIKE &#39;%seg$%&#39;').count,          "Filter only once: #{dot}"
+    assert dot['SQL_TEXT&#160;&#160;<FONT COLOR="#1f4e9c">LIKE'],      "Filter without leading column: #{dot}"
+
+    # Merging switched off
+    dot = SqlJoinGraph.build("SELECT o.id FROM orders o JOIN (SELECT c.id cust_id FROM customer c) v ON v.cust_id = o.cust_id", merge_inline_views: false)[:dot]
+    assert dot['<B>Inline view v</B>'],                                 'Inline view not merged if switched off'
+
+    # Not merged: aggregation, column as expression
+    dot = SqlJoinGraph.build("SELECT * FROM t JOIN (SELECT x, COUNT(*) c FROM u GROUP BY x) v ON v.x = t.x")[:dot]
+    assert dot['<B>Inline view v</B>'],                                 'Inline view with GROUP BY not merged'
+    dot = SqlJoinGraph.build("SELECT * FROM t JOIN (SELECT u.x + 1 y FROM u) v ON v.y = t.x")[:dot]
+    assert dot['<B>Inline view v</B>'],                                 'Inline view with expression column not merged'
+    dot = SqlJoinGraph.build("SELECT * FROM t JOIN (/* View A.B */ SELECT x, COUNT(*) c FROM u GROUP BY x) v ON v.x = t.x")[:dot]
+    assert dot['view A.B'],                                             'Name of not merged view shown'
+  end
+
   test "deeply nested parse tree without stack overflow" do
     n   = 2000
     sql = "SELECT #{(1..n).map { |i| "t.c#{i}" }.join(' || ')} FROM t JOIN u ON u.id = t.id WHERE #{(1..n).map { |i| "t.x#{i} = #{i}" }.join(' AND ')}"

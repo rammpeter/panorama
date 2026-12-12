@@ -57,18 +57,18 @@ class SqlTextExpanderTest < ActiveSupport::TestCase
 
       # Not existing table is kept, DBMS_UTILITY.expand_sql_text would fail here
       expanded_sql = SqlTextExpander.expand("SELECT x.ID FROM V_EXP2 x JOIN Not_Existing_XY n ON n.ID = x.ID")
-      assert_match(/FROM \(SELECT v.ID FROM \(SELECT ID, Name FROM T_EXP WHERE ID > 0\) v\) x JOIN Not_Existing_XY n/i, expanded_sql)
+      assert_match(/FROM \(\/\* View \w+\.V_EXP2 \*\/ SELECT v.ID FROM \(\/\* View \w+\.V_EXP1 \*\/ SELECT ID, Name FROM T_EXP WHERE ID > 0\) v\) x JOIN Not_Existing_XY n/i, expanded_sql)
 
       # Public synonym V$SESSION is replaced by the text of view SYS.V_$SESSION, which accesses the fixed view V$SESSION that is not expanded further
       expanded_sql = SqlTextExpander.expand("SELECT s.SID FROM v$session s JOIN Not_Existing_XY n ON n.ID = s.SID")
-      assert_match(/\ASELECT s.SID FROM \(select .*SID.* from v\$session\s*\) s JOIN Not_Existing_XY n/im, expanded_sql)
+      assert_match(/\ASELECT s.SID FROM \(\/\* View SYS\.V_\$SESSION \*\/ select .*SID.* from v\$session\s*\) s JOIN Not_Existing_XY n/im, expanded_sql)
 
       expander = SqlTextExpander.new
       username = PanoramaConnection.username.upcase
 
       # Original name is kept as alias, CTE names are not resolved
       expanded_sql = expander.expand_by_parser("WITH V_EXP2 AS (SELECT 1 ID FROM DUAL) SELECT V_EXP1.ID FROM #{username}.V_EXP1, V_EXP2", username)
-      assert_match(/FROM \(SELECT ID, Name FROM T_EXP WHERE ID > 0\) V_EXP1, V_EXP2\z/i, expanded_sql)
+      assert_match(/FROM \(\/\* View #{username}\.V_EXP1 \*\/ SELECT ID, Name FROM T_EXP WHERE ID > 0\) V_EXP1, V_EXP2\z/i, expanded_sql)
 
       # Circular references must not lead to infinite loops
       PanoramaConnection.sql_execute "CREATE FORCE VIEW V_CYC1 AS SELECT * FROM V_CYC2"

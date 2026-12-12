@@ -127,9 +127,11 @@ class SqlTextExpander
       when 'VIEW'
         return text if path.count + visited.count > MAX_DEPTH
         view_text = view_text(obj[:owner], obj[:name])
-        return "(#{expand_by_parser(view_text.strip, obj[:owner], path + visited)})" if view_text
+        # The comment with the view name is used by SqlJoinGraph to show the origin of the inline view
+        comment = "/* View #{obj[:owner]}.#{obj[:name]} */ "
+        return "(#{comment}#{expand_by_parser(view_text.strip, obj[:owner], path + visited)})" if view_text
         expanded = view_expanded_by_dbms_utility(obj[:owner], obj[:name])     # view text not readable, expand only this view by Oracle
-        return expanded ? "(#{expanded})" : text
+        return expanded ? "(#{comment}#{expanded})" : text
       else
         return text
       end

@@ -6,16 +6,22 @@
 # - the join conditions as edges between the attributes of the tables
 # - filters on columns of inline views and WITH clause references are also shown at the columns of the tables
 #   within the inline view / WITH clause, where they act (if the column is selected there as simple column)
+# - inline views are merged into the outer query block if all their used columns are unambiguously selected from their tables
+#   (no GROUP BY, DISTINCT, ROWNUM etc.), the tables of the inline view are then shown directly with the join conditions
 class SqlJoinGraph
   MAX_LABEL_LENGTH = 100
   COMPARISON_OPERATORS = %w[= <> != ^= < > <= >=].freeze
   PSEUDO_COLUMNS = %w[SYSDATE SYSTIMESTAMP CURRENT_DATE CURRENT_TIMESTAMP LOCALTIMESTAMP ROWNUM LEVEL USER UID NULL TRUE FALSE].freeze
   LINK_COLOR = '#2E64FE'                                                        # color of links in Panorama, see override.css
   NO_PUSH_DOWN_KEYWORDS =%w[ROWNUM OVER FETCH CONNECT MODEL ROLLUP CUBE GROUPING].freeze   # filters on the result of such query blocks do not act on their tables
+  NO_MERGE_KEYWORDS = %w[GROUP HAVING DISTINCT UNIQUE COUNT SUM MIN MAX AVG LISTAGG].freeze # inline views with such query blocks are not merged
+  VIEW_COMMENT_REGEX = %r{/\*\s*View\s+(\S+)\s*\*/}                               # marker of an expanded view, see SqlTextExpander
 
   Block     = Struct.new(:id, :ctx, :parent, :role, :nodes, :filters, :link_node, :linked)
   SetGroup  = Struct.new(:id, :parent, :items)                                  # branches of a set operation, items: [[set operator or nil for first branch, Block or SetGroup]]
-  Node      = Struct.new(:id, :block, :name, :alias, :kind, :attributes, :filters) # attributes: Hash normalized name => Attribute
+  # attributes: Hash normalized name => Attribute, view_name: name of the expanded view for inline views,
+  # inlined_from: Array with the descriptions of the merged inline views the table belongs to, innermost first
+  Node      = Struct.new(:id, :block, :name, :alias, :kind, :attributes, :filters, :view_name, :inlined_from)
   Attribute = Struct.new(:name, :port, :filters)
   ColumnRef = Struct.new(:node, :column)
   Condition = Struct.new(:ctx, :block, :source)                                 # source: :where, :on, :outer_on
@@ -25,13 +31,14 @@ class SqlJoinGraph
   #                  objects: Array of Hash with :id, :owner, :name for the tables / views that are linked in the graph by HREF="#<id>" }
   # @yield [objects] optional: called once with the tables / views of the graph (Array of Hash with :id, :owner, :name)
   # @yieldreturn [Hash] node id => Hash with :num_rows (formatted number of rows) and :last_analyzed (formatted date), shown below the table name
-  def self.build(sql_text, rankdir: 'LR')
-    graph = new(sql_text)
+  # @param merge_inline_views [Boolean] merge unambiguously assignable inline views into the outer query block
+  def self.build(sql_text, rankdir: 'LR', merge_inline_views: true)
+    graph = new(sql_text, merge_views: merge_inline_views)
     num_rows = block_given? ? (yield(graph.objects) || {}) : {}
     graph.to_dot(rankdir, num_rows: num_rows)
   end
 
-  def initialize(sql_text)
+  def initialize(sql_text, merge_views: true)
     IslandSql.load_jars
     @parser_class = Java::ChIslandsqlGrammar::IslandSqlParser
     doc = Java::ChIslandsqlGrammar::IslandSqlDocument::Builder.new
@@ -58,6 +65,7 @@ class SqlJoinGraph
     @usings.each { |u| process_using(*u) }
     link_remaining_blocks
     @push_downs.each { |pd| push_down_filter(*pd) }
+    merge_inline_views if merge_views
     order_attributes
   end
 
@@ -115,7 +123,7 @@ class SqlJoinGraph
       if n.kind == :condition
         dot << "#{indent}  #{n.id} [shape=box style=\"rounded,filled\" fillcolor=white fontsize=9 label=\"#{dot_escape(truncate(n.name))}\" tooltip=\"#{dot_escape(n.name)}\"];\n"
       else
-        dot << "#{indent}  #{n.id} [label=<#{node_label(n)}>];\n"
+        dot << "#{indent}  #{n.id} [label=<#{node_label(n)}>#{node_tooltip(n)}];\n"
       end
     end
     dot << "#{indent}}\n"
@@ -304,7 +312,8 @@ class SqlJoinGraph
       kind      = qte && find_descendant(qte, @parser_class::QueryBlockContext) ? :inline_view : :table
       name      = kind == :inline_view ? 'inline view' : token_text(qte || ctx)
     end
-    node = Node.new("n#{@nodes.count + 1}", block, name, tab_alias ? token_text(tab_alias) : nil, kind, {}, [])
+    node = Node.new("n#{@nodes.count + 1}", block, name, tab_alias ? token_text(tab_alias) : nil, kind, {}, [], nil, [])
+    node.view_name = expanded_view_name(ctx, qte) if kind == :inline_view
     @nodes << node
     block&.nodes&.<< node
     if ctx
@@ -468,7 +477,12 @@ class SqlJoinGraph
     linked_units = {}
     @blocks.each do |b|
       next if b.linked
-      b.role = "Inline view #{b.link_node.alias}".strip + (b.role[' (set operation branch)'] || '') if b.link_node
+      if b.link_node
+        set_branch = b.role[' (set operation branch)']
+        b.role = "Inline view #{b.link_node.alias}".strip
+        b.role << " (view #{b.link_node.view_name})" if b.link_node.view_name
+        b.role << set_branch if set_branch
+      end
       unit_block, cluster_id = link_unit(b)
       next if linked_units[cluster_id]                                          # one link for all branches of a set operation
       linked_units[cluster_id] = true
@@ -510,11 +524,101 @@ class SqlJoinGraph
 
   # Filters on the result of the query block may only be applied to its tables if the query block has no ROWNUM, analytic functions etc.
   def push_down_allowed?(block)
-    return false unless block.ctx.is_a?(@parser_class::QueryBlockContext)
-    nested = @blocks.select { |b| b.parent == block }
-    default_token_indexes(block.ctx.getStart.getTokenIndex, block.ctx.getStop.getTokenIndex).none? do |i|
-      NO_PUSH_DOWN_KEYWORDS.include?(@tokens.get(i).getText.upcase) &&
+    block.ctx.is_a?(@parser_class::QueryBlockContext) && !keyword_in_block?(block, NO_PUSH_DOWN_KEYWORDS)
+  end
+
+  # Does the query block contain one of the keywords outside of its nested query blocks?
+  def keyword_in_block?(block, keywords)
+    nested = @blocks.select { |b| b.parent.equal?(block) }
+    default_token_indexes(block.ctx.getStart.getTokenIndex, block.ctx.getStop.getTokenIndex).any? do |i|
+      keywords.include?(@tokens.get(i).getText.upcase) &&
         nested.none? { |b| i >= b.ctx.getStart.getTokenIndex && i <= b.ctx.getStop.getTokenIndex }
+    end
+  end
+
+  # Name of the view if the inline view is the expanded text of a view, marked by a comment of SqlTextExpander
+  # @return [String, nil] OWNER.NAME of the view
+  def expanded_view_name(from_item, qte)
+    query_block = qte && find_descendant(qte, @parser_class::QueryBlockContext)
+    return nil unless query_block
+    interval_text(from_item.getStart.getTokenIndex, query_block.getStart.getTokenIndex - 1)[VIEW_COMMENT_REGEX, 1]
+  end
+
+  # Merge inline views into the outer query block, innermost first by repetition
+  def merge_inline_views
+    loop do
+      view, block, mapping = @nodes.select { |n| n.kind == :inline_view }.lazy.map { |n| merge_mapping(n) }.find(&:itself)
+      break unless view
+      merge_inline_view(view, block, mapping)
+    end
+  end
+
+  # Check if the inline view can be merged: single query block without aggregation, ROWNUM etc.,
+  # all used columns of the inline view are selected as simple columns of its tables
+  # @return [Array, nil] [inline view node, defining block, Hash attribute port => ColumnRef] or nil if not mergeable
+  def merge_mapping(view)
+    blocks = defining_blocks(view)
+    return nil unless blocks.count == 1 && view.block
+    block = blocks[0]
+    return nil if top_group(block) || !view.filters.empty?
+    return nil if !push_down_allowed?(block) || keyword_in_block?(block, NO_MERGE_KEYWORDS)
+    return nil if block.nodes.none? { |n| n.kind != :condition }
+    mapping = {}
+    view.attributes.each_value do |a|
+      target = select_item_source(block, a.name)
+      return nil if target.nil?
+      mapping[a.port] = target
+    end
+    [view, block, mapping]
+  end
+
+  # Replace the inline view node by the tables of its query block
+  def merge_inline_view(view, block, mapping)
+    parent = view.block
+    tables = block.nodes
+    info   = view.view_name ? "view #{view.view_name}" : "inline view #{view.alias}".strip
+    tables.each do |n|                                                          # also nested inline views, their tables inherit the info when merged later
+      n.block = parent
+      n.inlined_from.concat([info] + view.inlined_from)
+    end
+    position = parent.nodes.index { |n| n.equal?(view) }
+    parent.nodes[position, 1] = tables                                          # tables at the place of the inline view
+    parent.filters.concat(block.filters)
+    @blocks.each { |b| b.parent = parent if b.parent.equal?(block) }
+    @blocks.reject! { |b| b.equal?(block) }
+    @nodes.reject!  { |n| n.equal?(view) }
+
+    # Filters at the columns of the inline view are moved to the table columns, if not already there by push down
+    view.attributes.each_value do |a|
+      target  = mapping[a.port]
+      filters = attribute(target.node, target.column).filters
+      a.filters.each do |f|
+        f = replace_column(f, a.name, target.column)
+        plain = f.delete_suffix(' (ON)')
+        if (i = filters.index(plain))
+          filters[i] = f                                                        # keep the info about the ON clause
+        else
+          filters << f unless filters.include?(f)
+        end
+      end
+    end
+
+    # Edges to the inline view are connected to the table columns
+    anchor = tables.find { |n| n.kind != :condition }
+    map_endpoint = lambda do |ep|
+      id, port = ep.split(':')
+      next ep unless id == view.id
+      port ? endpoint(mapping[port]) : anchor.id
+    end
+    old_edges = @edges.values
+    @edges = {}
+    old_edges.each do |e|
+      next if e[:kind] == :link && e[:to] == view.id && e[:ltail] == block.id    # link from the merged query block to the inline view
+      from = map_endpoint.call(e[:from])
+      to   = map_endpoint.call(e[:to])
+      next if from == to
+      edge = add_edge(from, to, e[:kind], nil, outer: e[:outer], ltail: e[:ltail], optional: e[:optional].map(&map_endpoint))
+      edge[:labels] |= e[:labels]
     end
   end
 
@@ -550,7 +654,12 @@ class SqlJoinGraph
   # Replace the column name in the filter text by the name of the column in the inline view
   def replace_column(text, column, new_column)
     return text if normalize(column) == normalize(new_column)
-    text.gsub(/(?<![\w$#".])#{Regexp.escape(column)}(?![\w$#"])/i) { new_column }
+    text.gsub(/(?<![\w$#".])#{column_pattern(column)}(?![\w$#"])/i) { new_column }
+  end
+
+  # Regex source matching the column name quoted or unquoted, e.g. "SQL_TEXT" and SQL_Text for "SQL_TEXT" from a view text
+  def column_pattern(column)
+    "\"?#{Regexp.escape(column.delete('"'))}\"?"
   end
 
   # Token index ranges of the AND-connected parts of a condition
@@ -698,7 +807,7 @@ class SqlJoinGraph
 
   # Show the condition without the leading column if it starts with the column, e.g. "> 5" for column "x" and condition "x > 5"
   def without_leading_column(text, column)
-    rest = text.sub(/\A#{Regexp.escape(column)}(?![\w$#])\s*/i, '')
+    rest = text.sub(/\A#{column_pattern(column)}(?![\w$#])\s*/i, '')
     rest.empty? || rest == text ? text : rest
   end
 
@@ -715,6 +824,7 @@ class SqlJoinGraph
     edge[:labels] << label if label && !edge[:labels].include?(label)
     edge[:outer] ||= outer
     edge[:optional] |= optional
+    edge
   end
 
   def cluster_label(block, title)
@@ -723,9 +833,17 @@ class SqlJoinGraph
     label
   end
 
+  # Tooltip of the node, shown above the attribute rows: origin of tables of merged inline views
+  def node_tooltip(node)
+    return '' if node.inlined_from.empty?
+    tooltip = node.inlined_from.map { |i| "Merged from #{i} into the outer query block (view inlining)" }.join("\n")
+    " tooltip=\"#{dot_escape(tooltip)}\""
+  end
+
   def node_label(node)
     bgcolor = { table: 'lightgray', inline_view: '#bfe6ff', cte: '#bfe6ff', placeholder: 'white' }[node.kind]
     title = node.kind == :cte ? "WITH #{node.name}" : node.name
+    title = "view #{node.view_name}" if node.kind == :inline_view && node.view_name
     label = String.new("<TABLE BORDER=\"0\" CELLBORDER=\"1\" CELLSPACING=\"0\" CELLPADDING=\"3\">")
     ref   = object_reference(node)
     link  = ref ? " HREF=\"##{node.id}\" TITLE=\"Show description of #{html(ref.compact.join('.'))}\"" : ''   # click is handled by JS in view
