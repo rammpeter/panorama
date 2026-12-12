@@ -58,7 +58,7 @@ class SqlTextExpanderTest < ActiveSupport::TestCase
 
         # Not existing table is kept, DBMS_UTILITY.expand_sql_text would fail here
         expanded_sql = SqlTextExpander.expand("SELECT x.ID FROM V_EXP2 x JOIN Not_Existing_XY n ON n.ID = x.ID")
-        assert_match(/FROM \(\/\* View \w+\.V_EXP2 \*\/ SELECT v.ID FROM \(\/\* View \w+\.V_EXP1 \*\/ SELECT ID, Name FROM T_EXP WHERE ID > 0\) v\) x JOIN Not_Existing_XY n/i, expanded_sql)
+        assert_match(/FROM \(\/\* View \S+\.V_EXP2 \*\/ SELECT v.ID FROM \(\/\* View \S+\.V_EXP1 \*\/ SELECT ID, Name FROM T_EXP WHERE ID > 0\) v\) x JOIN Not_Existing_XY n/i, expanded_sql)
 
         # Public synonym V$SESSION is replaced by the text of view SYS.V_$SESSION, which accesses the fixed view V$SESSION that is not expanded further
         expanded_sql = SqlTextExpander.expand("SELECT s.SID FROM v$session s JOIN Not_Existing_XY n ON n.ID = s.SID")
