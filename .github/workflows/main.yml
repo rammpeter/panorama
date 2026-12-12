@@ -33,7 +33,7 @@ jobs:
           docker ps --filter "name=DB*" | grep "hours ago\|days ago|weeks ago" | awk '{print $1}' | xargs -r docker rm -f
       - name: Prepare Gem repo for all tests
         run: |
-          rm -rf /tmp/jruby
+          rm -rf "/tmp/panorama-ci-${GITHUB_RUN_ID}"
           JRUBY_VERSION=`cat .ruby-version | cut -c 7-20`
           echo "JRUBY_VERSION=$JRUBY_VERSION" | tee -a $GITHUB_ENV
           source "$HOME/.rvm/scripts/rvm"
@@ -42,8 +42,8 @@ jobs:
           bundle --version
           pwd
           bundle config deployment 'true'
-          # All runners should use the same path
-          bundle config path '/tmp'
+          # All runners in this workflow run should use the same isolated path
+          bundle config path "/tmp/panorama-ci-${GITHUB_RUN_ID}"
           bundle lock --add-platform universal-java-21
           bundle lock --add-platform universal-java-24
           bundle install --jobs 4
