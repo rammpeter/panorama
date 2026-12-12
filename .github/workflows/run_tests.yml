@@ -133,7 +133,7 @@ jobs:
           docker images
           java -version
           bundle config deployment 'true'
-          bundle config path '/tmp'
+          bundle config path "/tmp/panorama-ci-${GITHUB_RUN_ID}"
 
 
       # create encypted wallet zip file to store in repository, add passphrase
