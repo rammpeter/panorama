@@ -16,8 +16,24 @@ if [ -z "$PANORAMA_VAR_HOME" ]; then
   export PANORAMA_VAR_HOME=/var/opt/panorama
 fi
 
+# Started as root: create the writable directories, correct their ownership and restart this script as user panorama
+# The ownership is corrected only for files not owned by panorama, e.g. a host volume used by previous releases running as root
+if [ "$(id -u)" = "0" ] && id panorama >/dev/null 2>&1; then
+  for dir in "$PANORAMA_VAR_HOME" "$PANORAMA_HOME/tmp" "$PANORAMA_HOME/log"; do
+    mkdir -p "$dir"
+    if [ -n "$(find "$dir" ! -user panorama -print -quit)" ]; then
+      echo "Changing ownership of $dir to user panorama"
+      find "$dir" ! -user panorama -exec chown panorama:panorama {} +
+    fi
+  done
+  echo "Switching from root to user panorama"
+  export HOME=/tmp                                                              # home of root is not writable for panorama
+  exec setpriv --reuid=panorama --regid=panorama --init-groups "$0" "$@"
+fi
+
 # Remove temporary objects from previous runs, especially the pid-file if the container was stopped by docker stop -t 0
-rm -rf $PANORAMA_HOME/tmp
+# Only the content is removed, because the directory itself cannot be created again by a non-root user
+rm -rf "$PANORAMA_HOME"/tmp/*
 
 if [ -z "$MAX_JAVA_HEAP_SPACE_MB" ]
 then

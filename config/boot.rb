@@ -28,7 +28,8 @@ gem_path = Gem::Specification.find_by_name('activerecord-oracle_enhanced-adapter
 file_path = File.join(gem_path, 'lib', 'active_record', 'connection_adapters', 'oracle_enhanced_adapter.rb')
 content = File.read(file_path)
 new_content = content.gsub("if RUBY_ENGINE == \"jruby\"", "if RUBY_ENGINE == \"xjruby\"")
-File.open(file_path, 'w') { |file| file.write(new_content) }
+# Write only if not yet patched, the gem dir is not writable if running as non-root user (e.g. in Docker container)
+File.open(file_path, 'w') { |file| file.write(new_content) } if new_content != content
 
 # Workaround for NameError (uninitialized constant ActionCable::Server): in actioncable (8.0.2) lib/action_cable.rb:78:in 'server'
 module ActionCable

@@ -75,8 +75,12 @@ FROM docker.io/eclipse-temurin:25-jre
 LABEL org.opencontainers.image.authors="Peter Ramm <peter@ramm-oberhermsdorf.de>"
 
 ARG JRUBY_VERSION
+# UID and GID of the user panorama that runs the application, UID 1000 is already used by user ubuntu in the base image
+ARG PANORAMA_UID=10001
+ARG PANORAMA_GID=10001
 ENV JRUBY_HOME=/opt/jruby-$JRUBY_VERSION \
-    WORKDIR=/opt/panorama
+    WORKDIR=/opt/panorama \
+    PANORAMA_VAR_HOME=/var/opt/panorama
 ENV PATH=$JRUBY_HOME/bin:$PATH
 
 RUN java -version && \
@@ -88,13 +92,28 @@ RUN java -version && \
 
 # RUN  microdnf update && microdnf clean all
 
+# setpriv (util-linux) is used by run_Panorama_docker.sh to switch from root to user panorama
+RUN groupadd --gid $PANORAMA_GID panorama && \
+    useradd  --uid $PANORAMA_UID --gid $PANORAMA_GID --no-create-home --home-dir $WORKDIR --shell /usr/sbin/nologin panorama && \
+    command -v setpriv
+
 WORKDIR $WORKDIR
 
 COPY --from=build_stage $JRUBY_HOME $JRUBY_HOME
 COPY --from=build_stage $WORKDIR    $WORKDIR
 
+# The application stays owned by root and read-only for user panorama, only these directories are writable
+# Group 0 with group permissions = user permissions allows also running with an arbitrary UID (e.g. OpenShift)
+RUN mkdir -p $WORKDIR/tmp $WORKDIR/log $PANORAMA_VAR_HOME && \
+    chown -R panorama:0 $WORKDIR/tmp $WORKDIR/log $PANORAMA_VAR_HOME && \
+    chmod -R g=u        $WORKDIR/tmp $WORKDIR/log $PANORAMA_VAR_HOME
+
+VOLUME $PANORAMA_VAR_HOME
+
 EXPOSE 8080/tcp
 
+# The container starts as root to correct the ownership of PANORAMA_VAR_HOME (e.g. host volumes of previous releases),
+# then run_Panorama_docker.sh switches to user panorama. With "docker run --user ..." it runs directly as the given user.
 # use bracket syntax to ensure it runs with PID 1 and receives SIGTERM signal
 CMD     ["/opt/panorama/run_Panorama_docker.sh"]
 
