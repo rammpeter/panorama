@@ -28,15 +28,16 @@ class DbaHistoryControllerTest < ActionDispatch::IntegrationTest
       ", get_dbid]
         raise "No SQL-ID found in SGA" if @@sga_sql_id_without_history.nil?
 
-        # Find a SQL_ID that surely exists in History
+        # Find a SQL_ID that surely exists in History and has a corresponding SQL Plan
         sql_row = sql_select_first_row ["SELECT MAX(SQL_ID)              KEEP (DENSE_RANK LAST ORDER BY Occurs) SQL_ID,
                                              MAX(Parsing_Schema_Name) KEEP (DENSE_RANK LAST ORDER BY Occurs) Parsing_Schema_Name
                                       FROM   (
-                                              SELECT SQL_ID, Parsing_Schema_Name, COUNT(*) Occurs
+                                              SELECT s.SQL_ID, s.Parsing_Schema_Name, COUNT(*) Occurs
                                               FROM   DBA_Hist_SQLStat s
-                                              -- WHERE  s.Snap_ID > (SELECT MAX(Snap_ID) FROM DBA_Hist_Snapshot) - 20
+                                              /* Ensure existence in SQL Plan */
+                                              JOIN   DBA_Hist_SQL_Plan p ON p.DBID = s.DBID AND p.SQL_ID = s.SQL_ID AND p.Plan_Hash_Value = s.Plan_Hash_Value AND p.ID = 1
                                               WHERE  s.Snap_ID BETWEEN ? AND ?
-                                              GROUP BY SQL_ID, Parsing_Schema_Name
+                                              GROUP BY s.SQL_ID, s.Parsing_Schema_Name
                                              )
                                      ", @min_snap_id, @max_snap_id]
 
