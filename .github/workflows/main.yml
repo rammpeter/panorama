@@ -31,6 +31,9 @@ jobs:
       - name: Remove orphanded DB containers older than 1 hour from previous runs
         run: |
           docker ps --filter "name=DB*" | grep "hours ago\|days ago|weeks ago" | awk '{print $1}' | xargs -r docker rm -f
+      - name: Remove Gem repos older than 5 days from previous runs
+        run: |
+          find /tmp -maxdepth 1 -type d -name 'panorama-ci*' -mtime +5 -print -exec rm -rf {} +
       - name: Prepare Gem repo for all tests
         run: |
           rm -rf "/tmp/panorama-ci-${GITHUB_RUN_ID}"
