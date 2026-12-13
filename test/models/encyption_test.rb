@@ -25,6 +25,10 @@ class EncryptionTest < ActiveSupport::TestCase
       assert_raises(ActiveSupport::MessageEncryptor::InvalidMessage) { ActiveSupport::MessageEncryptor.new(legacy_key).decrypt_and_verify(encrypted) }
     end
     assert_raises(ActiveSupport::MessageEncryptor::InvalidMessage) { Encryption.decrypt_value(Encryption.encrypt_value(value, 'salt1'), 'salt2') }
+
+    # Current key by ActiveSupport::KeyGenerator
+    key = ActiveSupport::KeyGenerator.new(Panorama::Application.config.secret_key_base).generate_key('hugo', ActiveSupport::MessageEncryptor.key_len)
+    assert_equal value, ActiveSupport::MessageEncryptor.new(key).decrypt_and_verify(Encryption.encrypt_value(value, 'hugo')), 'Key by KeyGenerator'
   end
 
   test "ssh keys" do

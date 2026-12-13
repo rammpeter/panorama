@@ -86,11 +86,20 @@ class Encryption
 
   private
 
-  # Key for aes-256-gcm (32 bytes) derived from salt and secret_key_base by HMAC-SHA256
-  # secret_key_base is a long random value, so HMAC is sufficient as key derivation function
+  # Key for the cipher of MessageEncryptor derived from secret_key_base and salt by ActiveSupport::KeyGenerator (PBKDF2)
+  # The derived keys are cached per salt, because PBKDF2 is expensive by intention and decryption is done for nearly each request
   def self.encryption_key(salt)
-    OpenSSL::HMAC.digest('SHA256', Panorama::Application.config.secret_key_base, "Panorama encryption key:#{salt}")
+    @@key_generator_mutex.synchronize do
+      if @@key_generator.nil? || @@key_generator_secret != Panorama::Application.config.secret_key_base
+        @@key_generator_secret = Panorama::Application.config.secret_key_base
+        @@key_generator = ActiveSupport::CachingKeyGenerator.new(ActiveSupport::KeyGenerator.new(@@key_generator_secret))
+      end
+    end
+    @@key_generator.generate_key(salt.to_s, ActiveSupport::MessageEncryptor.key_len)
   end
+  @@key_generator         = nil
+  @@key_generator_secret  = nil
+  @@key_generator_mutex   = Mutex.new
 
   # Legacy key used until Panorama 2.19.30: salt + secret_key_base, truncated to 32 bytes by jruby-openssl before 0.19
   # Only for decryption of values that are not yet encrypted again with encryption_key
