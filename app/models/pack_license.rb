@@ -166,6 +166,7 @@ class PackLicense
         'DBMS_ADVISOR',                                                         # requires Tuning Pack in addition
         'DBMS_AWRHUB',                                                          # requires both an Oracle Diagnostics Pack license and an OCI Operations Insights Service license subscription.
         'DBMS_PERF',                                                            # Named as part of Diagnostics Pack as well as part of Tuning Pack, unclear which pack is really needed
+        'DBMS_SPM',
         'DBMS_UMF',
         'DBMS_WORKLOAD_REPLAY',                                                 # DIAGNOSTIC PACK if advisor_name => ADDM OR task_name LIKE ADDM% TUNING PACK - where advisor_name => SQL Tuning Advisor
         'DBMS_WORKLOAD_REPOSITORY',

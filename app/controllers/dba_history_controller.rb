@@ -2372,72 +2372,46 @@ FROM (
     force_matching_signature    = params[:force_matching_signature]
     exact_matching_signature    = params[:exact_matching_signature]
 
-
-    sts_name = 'PANORAMA_STS'
-
     snap_corrected_warning = ''
     if min_snap_id == max_snap_id
       min_snap_id -= 1
       snap_corrected_warning = "\n-- End snapshot ID (#{max_snap_id}) must be greater than begin snapshot ID ((#{max_snap_id}).\n-- Therefore begin snapshot ID has been adjusted to #{min_snap_id}!\n\n"
     end
 
-    dbms_sqltune = get_db_version >= '18' ? 'DBMS_SQLSET' : 'DBMS_SQLTUNE'      # DBMS_SQLSET contains similar functions like DBMS_SQLTUNE but without requiring Tuning Pack
-
-    result = "
+    result = String.new
+    result << "
 -- Build SQL plan baseline for SQL-ID = '#{sql_id}', plan hash value = #{plan_hash_value}
 -- Generated with Panorama at #{Time.now}
--- based on idea from rmoff (https://rnm1978.wordpress.com/?s=baseline)
-#{"\n-- CAUTION: This script uses functions of DBMS_SQLTUNE which requires the Oracle Tuning Pack\n" if get_db_version < '18'}
-#{"\n-- This script uses functions of DBMS_SQLSET instead of DBMS_SQLTUNE to not require licensing of Oracle Tuning Pack\n" if get_db_version >= '18'}
 -- to create a SQL-baseline execute this PL/SQL snippet as SYSDBA in SQL*Plus
 #{snap_corrected_warning}
 
 SET SERVEROUTPUT ON;
 
 DECLARE
-  cur           sys_refcursor;
+  hit_count     PLS_INTEGER;
+BEGIN
+ -- Drop eventually existing previous baselines for this statement
+  FOR Rec IN (SELECT SQL_Handle, Plan_Name FROM DBA_SQL_Plan_Baselines WHERE Signature = #{force_matching_signature})
+  LOOP
+    hit_count := DBMS_SPM.DROP_SQL_PLAN_BASELINE (SQL_Handle => Rec.SQL_Handle, Plan_Name => Rec.Plan_Name);
+    DBMS_OUTPUT.PUT_LINE('Dropped SQL plan baseline: ' || Rec.SQL_Handle || ' / ' || Rec.Plan_Name);
+  END LOOP;
+END;
+/
+"
+    result << if get_db_version < '18'
+                generate_baseline_creation_before_18(sql_id, min_snap_id, max_snap_id, plan_hash_value, force_matching_signature, exact_matching_signature)
+              else
+                generate_baseline_creation_from_18(sql_id, min_snap_id, max_snap_id, plan_hash_value, force_matching_signature, exact_matching_signature)
+              end
+
+    result << "
+-- Now set the attributes for the created baseline
+DECLARE
   hit_count     PLS_INTEGER;
   sql_handle    VARCHAR2(30);
   plan_name     VARCHAR2(30);
 BEGIN
-  -- Drop eventually existing SQL Tuning Set (STS)
-  BEGIN
-    #{dbms_sqltune}.DROP_SQLSET(sqlset_name => '#{sts_name}');
-  EXCEPTION
-    WHEN OTHERS THEN
-      NULL;
-  END;
-
-  -- Drop eventually existing previous baselines for this statement
-  FOR Rec IN (SELECT SQL_Handle, Plan_Name FROM DBA_SQL_Plan_Baselines WHERE Signature = #{force_matching_signature})
-  LOOP
-    hit_count := DBMS_SPM.DROP_SQL_PLAN_BASELINE (SQL_Handle => Rec.SQL_Handle, Plan_Name => Rec.Plan_Name);
-  END LOOP;
-
-  -- Create new SQL Tuning Set (STS)
-  #{dbms_sqltune}.CREATE_SQLSET(sqlset_name => '#{sts_name}', description => 'Panorama: SQL Tuning Set for loading plan into SQL Plan Baseline');
-
-  -- Populate STS from AWR, using a time duration when the desired plan was used
-  --  Specify the sql_id in the basic_filter (other predicates are available, see documentation)
-  OPEN cur FOR
-    SELECT VALUE(P)
-    FROM TABLE(
-       #{dbms_sqltune}.Select_Workload_Repository(Begin_Snap=>#{min_snap_id}, End_Snap=>#{max_snap_id}, Basic_Filter=>'sql_id = ''#{sql_id}''',attribute_list=>'ALL')
-              ) p;
-     #{dbms_sqltune}.LOAD_SQLSET( sqlset_name=> '#{sts_name}', populate_cursor=>cur);
-  CLOSE cur;
-
-  -- Load desired plan from STS as SQL Plan Baseline
-  -- Filter explicitly for the plan_hash_value here
-  hit_count := DBMS_SPM.LOAD_PLANS_FROM_SQLSET(sqlset_name => '#{sts_name}', Basic_Filter=>'plan_hash_value = ''#{plan_hash_value}''');
-  IF hit_count = 0 THEN
-    RAISE_APPLICATION_ERROR(-20999, 'Error: No plan loaded with DBMS_SPM.LOAD_PLANS_FROM_SQLSET');
-  END IF;
-
-  -- Drop SQL Tuning Set (STS) which is not needed no more
-  #{dbms_sqltune}.DROP_SQLSET(sqlset_name => '#{sts_name}');
-  -- if you want to check the result of the tuning set then comment out #{dbms_sqltune}.DROP_SQLSET and execute
-  -- SELECT * FROM TABLE(#{dbms_sqltune}.SELECT_SQLSET(sqlset_name => '#{sts_name}'));
 
   -- Get access criteria for the new created baseline based on exact- or force-signature
   SELECT SQL_Handle, Plan_Name INTO sql_handle, plan_name FROM DBA_SQL_Plan_Baselines
@@ -2805,5 +2779,82 @@ plotselected_handler: #{plotselected_handler}
 
   end
 
+  private
+  # Generate <18c-specific part for baseline generation
+  # @return [String] SQL script for creating a baseline before Oracle 18c
+  def generate_baseline_creation_before_18(sql_id, min_snap_id, max_snap_id, plan_hash_value, force_matching_signature, exact_matching_signature)
+
+    sts_name = 'PANORAMA_STS'
+
+"
+-- Caution: DBMS_SQLTUNE requires the Oracle Tuning Pack to be licensed
+
+-- Solution using DBMS_SQLTUNE for Oracle release < 18
+DECLARE
+  cur           sys_refcursor;
+  hit_count     PLS_INTEGER;
+/BEGIN
+  -- Drop eventually existing SQL Tuning Set (STS)
+  BEGIN
+    DBMS_SQLTUNE.DROP_SQLSET(sqlset_name => '#{sts_name}');
+  EXCEPTION
+    WHEN OTHERS THEN
+      NULL;
+  END;
+
+  -- Create new SQL Tuning Set (STS)
+  DBMS_SQLTUNE.CREATE_SQLSET(sqlset_name => '#{sts_name}', description => 'Panorama: SQL Tuning Set for loading plan into SQL Plan Baseline');
+
+  -- Populate STS from AWR, using a time duration when the desired plan was used
+  --  Specify the sql_id in the basic_filter (other predicates are available, see documentation)
+  OPEN cur FOR
+    SELECT VALUE(P)
+    FROM TABLE(
+       DBMS_SQLTUNE.Select_Workload_Repository(Begin_Snap=>#{min_snap_id}, End_Snap=>#{max_snap_id}, Basic_Filter=>'sql_id = ''#{sql_id}''',attribute_list=>'ALL')
+              ) p;
+     DBMS_SQLTUNE.LOAD_SQLSET( sqlset_name=> '#{sts_name}', populate_cursor=>cur);
+  CLOSE cur;
+
+  -- Load desired plan from STS as SQL Plan Baseline
+  -- Filter explicitly for the plan_hash_value here
+  hit_count := DBMS_SPM.LOAD_PLANS_FROM_SQLSET(sqlset_name => '#{sts_name}', Basic_Filter=>'plan_hash_value = ''#{plan_hash_value}''');
+  IF hit_count = 0 THEN
+    RAISE_APPLICATION_ERROR(-20999, 'Error: No plan loaded with DBMS_SPM.LOAD_PLANS_FROM_SQLSET');
+  END IF;
+
+  -- Drop SQL Tuning Set (STS) which is not needed no more
+  DBMS_SQLTUNE.DROP_SQLSET(sqlset_name => '#{sts_name}');
+  -- if you want to check the result of the tuning set then comment out DBMS_SQLTUNE.DROP_SQLSET and execute
+  -- SELECT * FROM TABLE(DBMS_SQLTUNE.SELECT_SQLSET(sqlset_name => '#{sts_name}'));
+END;
+/
+"
+  end
+
+  # Generate 18c++ specific part for baseline generation
+  # @return [String] SQL script for creating a baseline before Oracle 18c
+  def generate_baseline_creation_from_18(sql_id, min_snap_id, max_snap_id, plan_hash_value, force_matching_signature, exact_matching_signature)
+    "
+-- Caution: DBMS_SPM requires the Oracle Diagnostic Pack to be licensed
+-- Solution using DBMS_SQLTUNE for Oracle release >= 18
+DECLARE
+  hit_count     PLS_INTEGER;
+BEGIN
+  -- Plan direkt aus dem AWR als Baseline laden (begin_snap selbst ist exklusiv)
+  hit_count := DBMS_SPM.LOAD_PLANS_FROM_AWR(
+                 begin_snap   => #{min_snap_id},
+                 end_snap     => #{max_snap_id},
+                 basic_filter => q'[sql_id = '#{sql_id}' AND plan_hash_value = #{plan_hash_value}]',
+                 fixed        => 'YES',
+                 enabled      => 'YES');
+
+  IF hit_count = 0 THEN
+    RAISE_APPLICATION_ERROR(-20999, 'Error: No plan loaded with DBMS_SPM.LOAD_PLANS_FROM_AWR');
+  END IF;
+  DBMS_OUTPUT.PUT_LINE(hit_count || ' plan(s) loaded');
+END;
+/
+"
+  end
 end #DbaHistoryController
 
