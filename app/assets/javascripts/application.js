@@ -699,16 +699,38 @@ function ensureGraphVizLoaded(callback){
  * Reorder the rows with ports (<TR><TD PORT="...">) in the HTML-like node labels of a Graphviz graph,
  * so that each row is placed near the vertical position of the nodes it is connected with.
  * This reduces crossing edges. The positions are taken from a previous layout of the graph.
- * @param viz the Viz instance
+ * Each layout uses a new Viz instance, because with viz.js 3.2 the next render call of an instance
+ * crashed sporadically after renderJSON ("Out of bounds call_indirect", "table index is out of bounds").
+ * Fixed with viz.js 3.31, new instances are kept as protection against browsers with an older cached viz-standalone.js.
+ * The caller should also use a new Viz instance for the final rendering.
  * @param dot the graph in DOT notation, each node with its whole label in one line
  * @param iterations number of layout passes
+ * @returns {Promise<string>} the graph with reordered rows, the graph of the last successful pass if a layout fails
+ */
+async function graphviz_order_port_rows_async(dot, iterations = 2){
+    for (let iteration = 0; iteration < iterations; iteration++) {
+        let layout;
+        try {
+            layout = (await Viz.instance()).renderJSON(dot);
+        } catch (error) {
+            console.warn('graphviz_order_port_rows_async: layout failed, rows are not reordered further', error);
+            return dot;
+        }
+        dot = graphviz_order_port_rows_by_layout(dot, layout);
+    }
+    return dot;
+}
+
+/**
+ * One pass of graphviz_order_port_rows_async: reorder the rows by the positions of a layout
+ * @param dot the graph in DOT notation
+ * @param layout the layout of the graph as result of Viz.renderJSON
  * @returns {string} the graph with reordered rows
  */
-function graphviz_order_port_rows(viz, dot, iterations = 2){
+function graphviz_order_port_rows_by_layout(dot, layout){
     const row_regex  = /<TR><TD PORT="(\w+)".*?<\/TD><\/TR>/g;
     const node_regex = /^\s*(\w+) \[label=</;
-    for (let iteration = 0; iteration < iterations; iteration++) {
-        const layout = viz.renderJSON(dot);
+    {
         const nodes_by_gvid = {};
         const nodes_by_name = {};
         (layout.objects || []).forEach(o => {

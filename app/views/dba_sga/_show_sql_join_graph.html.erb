@@ -76,14 +76,15 @@
 <script>
     ensureGraphVizLoaded(function() {
         showIndicator('show_sql_join_graph');
-        Viz.instance()
+        let dot = <%= @digraph.to_json.html_safe %>;
+        // order attribute rows by layout to avoid crossing edges
+        // check existence because application.js of an already opened browser page may be older than this view
+        (typeof graphviz_order_port_rows_async === 'function' ? graphviz_order_port_rows_async(dot) : Promise.resolve(dot))
+            .then(ordered_dot => {
+                dot = ordered_dot;
+                return Viz.instance();                                          // new instance, a previous renderJSON may have corrupted an instance
+            })
             .then(viz => {
-                let dot = <%= @digraph.to_json.html_safe %>;
-                // order attribute rows by layout to avoid crossing edges
-                // check existence because application.js of an already opened browser page may be older than this view
-                if (typeof graphviz_order_port_rows === 'function') {
-                    dot = graphviz_order_port_rows(viz, dot);
-                }
                 $('#<%= @current_update_area %>_graphviz').html(viz.renderSVGElement(dot));
                 // Links with HREF="#" exist only for tooltips (e.g. num rows), so no pointer cursor
                 $('#<%= @current_update_area %>_graphviz a').filter(function(){
