@@ -47,7 +47,20 @@
 %>
 
 <%# Line feeds occur only in the title attributes, as entity they are not replaced by <br> in render_page_caption %>
-<%= render_page_caption(caption.gsub("\n", '&#10;').html_safe) %>
+<%
+  command_array = [
+    {
+      name:                 :export_svg,
+      caption:              'Export as SVG',
+      hint:                 "Download the graph as SVG file in its natural size",
+      icon_class:           'cui-save',
+      icon_style:           'font-size: larger;',
+      action:               "export_join_graph_svg_#{@current_update_area}();",
+      show_icon_in_caption: true
+    }
+  ]
+%>
+<%= render_page_caption(caption.gsub("\n", '&#10;').html_safe, command_array) %>
 
 <% if @expand_error %>
   <div style="color: red;">
@@ -108,6 +121,28 @@
     });
 
     // The graph may be very large, so scale the SVG by its viewBox instead of showing it at natural size
+    // Download the graph as SVG file, in its natural size independent from the current zoom level
+    function export_join_graph_svg_<%= @current_update_area %>(){
+        const svg = document.querySelector('#<%= @current_update_area %>_graphviz svg');
+        if (!svg) {
+            alert('No graph available for export');
+            return;
+        }
+        const clone = svg.cloneNode(true);
+        clone.setAttribute('width',  svg.viewBox.baseVal.width  + 'pt');
+        clone.setAttribute('height', svg.viewBox.baseVal.height + 'pt');
+        clone.removeAttribute('style');                                         // remove the styles of zoom
+        const content = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n' + new XMLSerializer().serializeToString(clone);
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([content], { type: 'image/svg+xml' }));
+        link.download = 'join_graph_<%= j @sql_id %><%= '_awr' if @dbid %>.svg';
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(link.href);
+    }
+
     function zoom_join_graph_<%= @current_update_area %>(zoom){
         const svg = document.querySelector('#<%= @current_update_area %>_graphviz svg');
         if (!svg) return;
