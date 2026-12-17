@@ -72,6 +72,26 @@ class AdminControllerTest < ActionDispatch::IntegrationTest
     assert_response :success, log_on_failure('Logout from admin')
   end
 
+  test "admin JWT is revoked by admin_logout" do
+    admin_login
+    stolen_token = cookies[:master]
+    assert stolen_token.present?, log_on_failure('JWT cookie should be set after logon')
+    get '/admin/show_log_level',  :params => {:format=>:html}
+    assert_response :success, log_on_failure('Token should be valid before logout')
+
+    admin_logout
+    cookies[:master] = stolen_token                                             # Reuse a copy of the token after logout
+    get '/admin/show_log_level',  :params => {:format=>:html}
+    assert_response :redirect, log_on_failure('Revoked token should not be accepted anymore')
+  end
+
+  test "admin JWT without jti is not accepted" do
+    admin_login
+    cookies[:master] = JWT.encode({exp: 1.hour.from_now.to_i}, "#{cookies[:client_salt]}#{Panorama::Application.config.secret_key_base}", 'HS256')
+    get '/admin/show_log_level',  :params => {:format=>:html}
+    assert_response :redirect, log_on_failure('Token without jti should not be accepted')
+  end
+
   test "set_log_level with xhr: true" do
     admin_logout
     post '/admin/set_log_level',  :params => {:format=>:html, log_level: :DEBUG}

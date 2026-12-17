@@ -49,7 +49,7 @@ class AdminController < ApplicationController
     if !configured_password.nil? && ActiveSupport::SecurityUtils.secure_compare(master_password.to_s, configured_password)
       register_master_password_success
       expire_time = 8.hours.from_now
-      token = JWT.encode({exp: expire_time.to_i}, jwt_secret, 'HS256')
+      token = JWT.encode({exp: expire_time.to_i, jti: SecureRandom.uuid}, jwt_secret, 'HS256') # jti allows server side revocation at logout
       cookies[:master] = {value: token, expires: expire_time, httponly: true}
       redirect_to url_for(controller: origin_controller,
                           action:     origin_action,
@@ -64,6 +64,7 @@ class AdminController < ApplicationController
   end
 
   def admin_logout
+    revoke_admin_jwt                                                            # Token becomes invalid even if a copy of the cookie exists
     cookies.delete :master
     render html: "<script type='text/javascript'>#{build_main_menu_js_code}</script>".html_safe
   end

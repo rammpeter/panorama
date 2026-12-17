@@ -683,13 +683,28 @@ module ApplicationHelper
     end
   end
 
+  # Key in ClientInfoStore for the list of revoked admin JWTs
+  ADMIN_JWT_REVOCATION_STORE_KEY = 'panorama_admin_jwt_revocation'
+
+  # Check the admin JWT from cookie: signature, expiration and not revoked by admin_logout
+  # Tokens without jti (issued before revocation was possible) are not accepted
   def admin_jwt_valid?
-    token = cookies[:master]
-    begin
-      JWT.decode(token, jwt_secret, true, { algorithm: 'HS256' })
-      true
-    rescue JWT::DecodeError
-      false
+    payload = decoded_admin_jwt_payload
+    return false if payload.nil? || payload['jti'].nil?
+    !admin_jwt_revoked?(payload['jti'])
+  end
+
+  # Revoke the admin JWT from cookie server side, so it can't be used anymore even if it was copied from the cookie
+  # @return [void]
+  def revoke_admin_jwt
+    payload = decoded_admin_jwt_payload
+    return if payload.nil? || payload['jti'].nil?                               # Invalid or expired tokens don't need to be revoked
+    ClientInfoStore.update_for_client_key(ADMIN_JWT_REVOCATION_STORE_KEY, :revoked_jtis, default: {}) do |revoked_jtis|
+      revoked_jtis = {} if revoked_jtis.class != Hash
+      now = Time.now.to_i
+      revoked_jtis.delete_if { |_jti, exp| exp.to_i < now }                     # Expired tokens are rejected anyway, no need to remember them
+      revoked_jtis[payload['jti']] = payload['exp'].to_i
+      revoked_jtis
     end
   end
 
@@ -711,6 +726,22 @@ module ApplicationHelper
 
   ####################################### only protected and private methods from here #####################################
   protected
+
+  # @return [Hash, nil] the payload of the valid admin JWT from cookie or nil if no valid token
+  def decoded_admin_jwt_payload
+    token = cookies[:master]
+    return nil if token.nil? || token == ''
+    JWT.decode(token, jwt_secret, true, { algorithm: 'HS256' })[0]
+  rescue JWT::DecodeError
+    nil
+  end
+
+  # @param jti [String] the unique id of the JWT
+  # @return [TrueClass, FalseClass] true if the token was revoked by admin_logout
+  def admin_jwt_revoked?(jti)
+    revoked_jtis = ClientInfoStore.read_for_client_key(ADMIN_JWT_REVOCATION_STORE_KEY, :revoked_jtis, default: {})
+    revoked_jtis.class == Hash && revoked_jtis.key?(jti)
+  end
 
   # @return [String] the secret used for encryption of JWT
   def jwt_secret
