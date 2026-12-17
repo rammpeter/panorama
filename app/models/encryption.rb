@@ -60,6 +60,14 @@ class Encryption
     decrypt_value_with_legacy_info(encrypted_value, salt)[1]
   end
 
+  # Key for signing the admin JWT, derived from secret_key_base and client salt by ActiveSupport::KeyGenerator
+  # The prefix ensures that the key differs from the encryption key for the same client salt
+  # @param salt [String, Integer] client salt from cookie
+  # @return [String] the binary key
+  def self.jwt_key(salt)
+    encryption_key("admin_jwt:#{salt}")
+  end
+
   def self.ssh_public_key
     self.get_instance.ssh_public_key
   end

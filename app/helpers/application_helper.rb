@@ -743,9 +743,9 @@ module ApplicationHelper
     revoked_jtis.class == Hash && revoked_jtis.key?(jti)
   end
 
-  # @return [String] the secret used for encryption of JWT
+  # @return [String] the secret used for signing the admin JWT, bound to the client by the client salt
   def jwt_secret
-    "#{cookies[:client_salt]}#{Panorama::Application.config.secret_key_base}"
+    Encryption.jwt_key(cookies[:client_salt])
   end
 
   def get_sga_sql_statement(instance, sql_id)  # Ermittlung formatierter SQL-Text

@@ -87,9 +87,17 @@ class AdminControllerTest < ActionDispatch::IntegrationTest
 
   test "admin JWT without jti is not accepted" do
     admin_login
-    cookies[:master] = JWT.encode({exp: 1.hour.from_now.to_i}, "#{cookies[:client_salt]}#{Panorama::Application.config.secret_key_base}", 'HS256')
+    cookies[:master] = JWT.encode({exp: 1.hour.from_now.to_i}, Encryption.jwt_key(cookies[:client_salt]), 'HS256')
     get '/admin/show_log_level',  :params => {:format=>:html}
     assert_response :redirect, log_on_failure('Token without jti should not be accepted')
+  end
+
+  test "admin JWT signed with old concatenated secret is not accepted" do
+    admin_login
+    payload = JWT.decode(cookies[:master], nil, false)[0]                       # Valid payload with jti, only the signing key differs
+    cookies[:master] = JWT.encode(payload, "#{cookies[:client_salt]}#{Panorama::Application.config.secret_key_base}", 'HS256')
+    get '/admin/show_log_level',  :params => {:format=>:html}
+    assert_response :redirect, log_on_failure('Token signed with old secret should not be accepted')
   end
 
   test "set_log_level with xhr: true" do

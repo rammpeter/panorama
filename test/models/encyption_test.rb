@@ -32,6 +32,13 @@ class EncryptionTest < ActiveSupport::TestCase
     assert_equal value, ActiveSupport::MessageEncryptor.new(key).decrypt_and_verify(Encryption.encrypt_value(value, 'hugo')), 'Key by KeyGenerator'
   end
 
+  test "jwt_key differs from encryption key for the same salt" do
+    assert_equal 32, Encryption.jwt_key('hugo').bytesize
+    assert_equal Encryption.jwt_key('hugo'), Encryption.jwt_key('hugo')
+    assert_not_equal Encryption.jwt_key('hugo'), Encryption.jwt_key('otto')
+    assert_not_equal Encryption.jwt_key('hugo'), Encryption.send(:encryption_key, 'hugo')
+  end
+
   test "ssh keys" do
     assert_nothing_raised do
       Encryption.ssh_public_key
