@@ -12,7 +12,9 @@ class Encryption
   def self.get_instance
     if @@instance == nil
       @@instance_mutex.synchronize do
-        @@instance = Encryption.new
+        # Check again inside the mutex, another thread may have created the instance meanwhile.
+        # Otherwise a second RSA key pair would replace the first one and logins with the first public key would fail.
+        @@instance = Encryption.new if @@instance.nil?
       end
     end
     @@instance
