@@ -39,6 +39,31 @@ class EncryptionTest < ActiveSupport::TestCase
     assert_not_equal Encryption.jwt_key('hugo'), Encryption.send(:encryption_key, 'hugo')
   end
 
+  test "browser encryption with one-time nonce" do
+    encrypted = Encryption.encrypt_browser_password('secret')
+    assert_equal 'secret', Encryption.decrypt_browser_password(encrypted)
+    assert_raises(PopupMessageException, 'Replay of the same encrypted value') { Encryption.decrypt_browser_password(encrypted) }
+
+    assert_equal 'with:colon', Encryption.decrypt_browser_password(Encryption.encrypt_browser_password('with:colon')), 'Colon in secret'
+
+    nonce = Encryption.new_browser_nonce
+    assert_equal ['user', 'pw'], Encryption.decrypt_browser_values(Encryption.encrypt_browser_password('user', nonce: nonce),
+                                                                    Encryption.encrypt_browser_password('pw',   nonce: nonce))
+
+    assert_raises(PopupMessageException, 'Different nonces in one request') do
+      Encryption.decrypt_browser_values(Encryption.encrypt_browser_password('user'), Encryption.encrypt_browser_password('pw'))
+    end
+
+    assert_raises(PopupMessageException, 'Nonce not issued by server') do
+      Encryption.decrypt_browser_password(Encryption.encrypt_browser_password('secret', nonce: SecureRandom.hex(16)))
+    end
+
+    encrypted = Encryption.encrypt_browser_password('secret')
+    travel(Encryption::BROWSER_NONCE_TTL + 1.second) do
+      assert_raises(PopupMessageException, 'Expired nonce') { Encryption.decrypt_browser_password(encrypted) }
+    end
+  end
+
   test "ssh keys" do
     assert_nothing_raised do
       Encryption.ssh_public_key

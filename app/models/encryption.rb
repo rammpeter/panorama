@@ -72,36 +72,96 @@ class Encryption
     self.get_instance.ssh_public_key
   end
 
-  # Encrypt the same way the bwoser does, only used for test
-  # @param [String] native_password The password
-  # @return [String] The encrypted password
-  def self.encrypt_browser_password(native_password)
-    self.get_instance.encrypt_browser_password_internal(native_password)
+  # The browser encrypts "#{nonce}:#{secret}" with the RSA public key.
+  # The nonce is issued by new_browser_nonce immediately before encryption and can be used only once,
+  # so a captured encrypted value can't be replayed to log on with the secret.
+  BROWSER_NONCE_TTL       = 5.minutes                                           # Time between issue of nonce and the request using it
+  BROWSER_NONCE_MAX_COUNT = 10_000                                              # Limit memory usage for nonces issued but never used
+
+  # Issue a new one-time nonce for encryption of secrets in the browser
+  # @return [String] the nonce
+  def self.new_browser_nonce
+    self.get_instance.new_browser_nonce_internal
   end
 
+  # Encrypt the same way the browser does, only used for test
+  # @param [String] native_password The password
+  # @param [String] nonce The nonce from new_browser_nonce, a new nonce is issued if not given
+  # @return [String] The encrypted password
+  def self.encrypt_browser_password(native_password, nonce: nil)
+    self.get_instance.encrypt_browser_password_internal(native_password, nonce || new_browser_nonce)
+  end
+
+  # Decrypt one secret encrypted by the browser and consume its nonce
+  # @param [String] encrypted_password The encrypted value in base64
+  # @return [String] the decrypted password
   def self.decrypt_browser_password(encrypted_password)
-    self.get_instance.decrypt_browser_password_internal(encrypted_password)
+    decrypt_browser_values(encrypted_password)[0]
+  end
+
+  # Decrypt several secrets encrypted by the browser for the same request with the same nonce, the nonce is consumed
+  # @param [Array<String>] encrypted_values The encrypted values in base64
+  # @return [Array<String>] the decrypted values
+  def self.decrypt_browser_values(*encrypted_values)
+    self.get_instance.decrypt_browser_values_internal(encrypted_values)
+  end
+
+  # @return [String] the nonce
+  def new_browser_nonce_internal
+    nonce = SecureRandom.hex(16)
+    @browser_nonces_mutex.synchronize do
+      if @browser_nonces.count >= BROWSER_NONCE_MAX_COUNT
+        now = Time.now
+        @browser_nonces.delete_if { |_nonce, expires_at| expires_at < now }
+        @browser_nonces.shift while @browser_nonces.count >= BROWSER_NONCE_MAX_COUNT # Remove the oldest, Hash keeps the insertion order
+      end
+      @browser_nonces[nonce] = Time.now + BROWSER_NONCE_TTL
+    end
+    nonce
   end
 
   # Encrypt pasword by RSA, only used for test
   # @param [String] native_password The password
+  # @param [String] nonce The one-time nonce
   # @return [String] the encrypted password
-  def encrypt_browser_password_internal(native_password)
+  def encrypt_browser_password_internal(native_password, nonce)
     public_key = OpenSSL::PKey::RSA.new(@ssh_public_key)
-    encrypted_data = public_key.public_encrypt(native_password, OpenSSL::PKey::RSA::PKCS1_OAEP_PADDING)
+    encrypted_data = public_key.public_encrypt("#{nonce}:#{native_password}", OpenSSL::PKey::RSA::PKCS1_OAEP_PADDING)
     Base64.strict_encode64(encrypted_data)
   end
 
-  # Decrypt RSA encrypted passwords
-  # @param [String] encrypted_password The encrypted password in base64
-  # @return [String] the decrypted password
-  def decrypt_browser_password_internal(encrypted_password)
-    raise "Encryption.decrypt_browser_password_internal: no encrypted password given" unless encrypted_password
-    native = Base64.strict_decode64(encrypted_password)
+  # Decrypt RSA encrypted values, check and consume the nonce
+  # @param [Array<String>] encrypted_values The encrypted values in base64
+  # @return [Array<String>] the decrypted values
+  def decrypt_browser_values_internal(encrypted_values)
+    raise "Encryption.decrypt_browser_values_internal: no encrypted value given" if encrypted_values.empty? || encrypted_values.any?(&:nil?)
     private_key = OpenSSL::PKey::RSA.new(@ssh_private_key)
-    # Use the default OpenSSL::PKey::RSA::PKCS1_OAEP_PADDING which is corresponding with 'RSAES-OAEP' in forge.encrypt
-    private_key.private_decrypt(native, OpenSSL::PKey::RSA::PKCS1_OAEP_PADDING)
+    nonces = []
+    values = encrypted_values.map do |encrypted_value|
+      # Use the default OpenSSL::PKey::RSA::PKCS1_OAEP_PADDING which is corresponding with 'RSAES-OAEP' in forge.encrypt
+      nonce, value = private_key.private_decrypt(Base64.strict_decode64(encrypted_value), OpenSSL::PKey::RSA::PKCS1_OAEP_PADDING).split(':', 2)
+      nonces << nonce
+      value
+    end
+    # Consume the nonce also if the values are not valid, so a request can never be repeated
+    nonce_valid = nonces.uniq.count == 1 && consume_browser_nonce(nonces[0])
+    if !nonce_valid || values.any?(&:nil?)
+      raise PopupMessageException.new("Your login request has expired or was already used.\nPlease try again.")
+    end
+    values
   end
+
+  private
+
+  # Remove the nonce, so it can't be used again
+  # @param [String] nonce
+  # @return [TrueClass, FalseClass] true if the nonce was issued and not yet expired or used
+  def consume_browser_nonce(nonce)
+    expires_at = @browser_nonces_mutex.synchronize { @browser_nonces.delete(nonce) }
+    !expires_at.nil? && expires_at >= Time.now
+  end
+
+  public
 
   private
 
@@ -127,6 +187,8 @@ class Encryption
   end
 
   def initialize
+    @browser_nonces       = {}                                                  # nonce => expires_at, lives as long as the RSA key pair
+    @browser_nonces_mutex = Mutex.new
     generate_ssh_keys
   end
 

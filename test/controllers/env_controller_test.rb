@@ -20,8 +20,9 @@ class EnvControllerTest <  ActionDispatch::IntegrationTest
 
   test "should connect to test-db with xhr: true" do
     database = get_current_database
-    database[:encrypted_user] = Encryption.encrypt_browser_password(database[:user])
-    database[:encrypted_password] = Encryption.encrypt_browser_password(Encryption.decrypt_value(database[:password], cookies[:client_salt]))
+    nonce = Encryption.new_browser_nonce                                        # Browser encrypts user and password with the same nonce
+    database[:encrypted_user] = Encryption.encrypt_browser_password(database[:user], nonce: nonce)
+    database[:encrypted_password] = Encryption.encrypt_browser_password(Encryption.decrypt_value(database[:password], cookies[:client_salt]), nonce: nonce)
     database[:password] = Encryption.decrypt_value(database[:password], cookies[:client_salt])
 
     # Test with new login parameters
@@ -34,6 +35,15 @@ class EnvControllerTest <  ActionDispatch::IntegrationTest
     post '/env/set_database_by_id', :params => {format: [:html, :js], :saved_logins_id=>'0' }
     assert_response :success
 
+  end
+
+  test "get_browser_nonce issues a one-time nonce usable for login" do
+    post '/env/get_browser_nonce'
+    assert_response :success
+    nonce = response.body
+    assert_match(/\A[0-9a-f]{32}\z/, nonce, 'Nonce should be 32 hex characters')
+    assert_equal 'secret', Encryption.decrypt_browser_password(Encryption.encrypt_browser_password('secret', nonce: nonce))
+    assert EnvController.post_only_action?(:env, :get_browser_nonce), 'GET should not be routed'
   end
 
   test "list_services with xhr: true" do

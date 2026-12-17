@@ -72,6 +72,19 @@ class AdminControllerTest < ActionDispatch::IntegrationTest
     assert_response :success, log_on_failure('Logout from admin')
   end
 
+  test "replayed encrypted master password is not accepted" do
+    encrypted_master_password = Encryption.encrypt_browser_password(Panorama::Application.config.panorama_master_password)
+    params = {format: :html, origin_controller: :admin, origin_action: :master_login, encrypted_master_password: encrypted_master_password}
+    post '/admin/admin_logon', params: params
+    assert_response :redirect, log_on_failure('First use of encrypted password should succeed')
+
+    admin_logout
+    post '/admin/admin_logon', params: params
+    assert_response 500, log_on_failure('Replay of encrypted password should be rejected')
+    get '/admin/show_log_level',  :params => {:format=>:html}
+    assert_response :redirect, log_on_failure('No admin access after replay')
+  end
+
   test "admin JWT is revoked by admin_logout" do
     admin_login
     stolen_token = cookies[:master]

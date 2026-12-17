@@ -96,10 +96,11 @@
 
       function submit_onclick(){
           let public_key = `<%= Encryption.ssh_public_key %>`
+          let nonce = get_browser_nonce();                                      // one-time nonce prevents replay of the encrypted values
 
           // Set the encrypted values in the hidden fields
-          $("#database_encrypted_user").val(rsa_encrypt($("#database_user").val(), public_key));
-          $("#database_encrypted_password").val(rsa_encrypt($("#database_password").val(), public_key));
+          $("#database_encrypted_user").val(rsa_encrypt($("#database_user").val(), public_key, nonce));
+          $("#database_encrypted_password").val(rsa_encrypt($("#database_password").val(), public_key, nonce));
 
           // hide the native user and password in browser field
           $("#database_user").val('');

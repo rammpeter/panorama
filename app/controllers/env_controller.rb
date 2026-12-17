@@ -68,6 +68,12 @@ class EnvController < ApplicationController
     raise e                                                                     # Werfen der Exception
   end
 
+  # Issue a one-time nonce for the encryption of passwords in the browser by rsa_encrypt
+  # Called synchronously by the browser immediately before encryption
+  def get_browser_nonce
+    render plain: Encryption.new_browser_nonce
+  end
+
   # Auffüllen SELECT mit OPTION aus tns-Records
   def get_tnsnames_content
     tnsnames      = read_tnsnames
@@ -308,9 +314,8 @@ class EnvController < ApplicationController
   # Aufgerufen aus dem Anmelde-Dialog für DB mit Angabe der Login-Info
   def set_database_by_params
     check_for_valid_cookie
-    params[:database][:user] = Encryption.decrypt_browser_password(params[:database][:encrypted_user])
-
-    decrypted_password = Encryption.decrypt_browser_password(params[:database][:encrypted_password])
+    # User and password are encrypted with the same one-time nonce
+    params[:database][:user], decrypted_password = Encryption.decrypt_browser_values(params[:database][:encrypted_user], params[:database][:encrypted_password])
     # Passwort sofort verschlüsseln als erstes und nur in verschlüsselter Form in session-Hash speichern
     params[:database][:password]  =  Encryption.encrypt_value(decrypted_password, cookies[:client_salt])
 
@@ -870,7 +875,7 @@ public
     'dba'               => %w[optimizer_parse_trace],
     'dba_sga'           => %w[create_profile_from_sql_tuning_advisor_task drop_sql_tuning_advisor_task run_sql_tuning_advisor],
     'dragnet'           => %w[add_personal_selection drop_personal_selection],
-    'env'               => %w[init_management_pack_license remember_client_setting set_database set_database_by_id set_database_by_params
+    'env'               => %w[get_browser_nonce init_management_pack_license remember_client_setting set_database set_database_by_id set_database_by_params
                               set_dbid set_locale set_management_pack_license set_panorama_sampler_schema write_connection_to_last_logins],
     'panorama_sampler'  => %w[clear_config_error delete_config import_config save_config store_config],
   }.freeze

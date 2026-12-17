@@ -20,8 +20,8 @@
     function submit_onclick(){
         let public_key = `<%= Encryption.ssh_public_key %>`
 
-        // Set the encrypted values in the hidden fields
-        $("#encrypted_master_password").val(rsa_encrypt($("#master_password").val(), public_key));
+        // Set the encrypted values in the hidden fields, the one-time nonce prevents replay of the encrypted value
+        $("#encrypted_master_password").val(rsa_encrypt($("#master_password").val(), public_key, get_browser_nonce()));
 
         // hide the native user and password in browser field
         $("#master_password").val('');

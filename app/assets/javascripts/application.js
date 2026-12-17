@@ -539,17 +539,32 @@ function show_status_bar_message(message, delay_ms){
 }
 
 /**
+ * Get a one-time nonce from the server for the next rsa_encrypt calls of one request.
+ * Synchronous call, because it's needed in the onclick handler before the form is submitted.
+ * @return {String} the nonce
+ */
+function get_browser_nonce(){
+    let nonce = '';
+    jQuery.ajax({type: 'POST', url: 'env/get_browser_nonce', async: false, dataType: 'text',
+        success: function(data){ nonce = data; }
+    });
+    return nonce;
+}
+
+/**
  * Encrypt a secret using RSA asynchronous encryption
+ * The nonce is encrypted together with the secret, so the encrypted value can be used only once by the server
  * @param {String} secret The value to encrypt
  * @param {String} public_key_pem The public key in PEM format
+ * @param {String} nonce The one-time nonce from get_browser_nonce, the same for all secrets of one request
  * @return {String}
  */
-function rsa_encrypt(secret, public_key_pem){
+function rsa_encrypt(secret, public_key_pem, nonce){
     // Convert the PEM-formatted public key to a Forge public key object
     const publicKey = forge.pki.publicKeyFromPem(public_key_pem);
 
     // Encrypt the message using 'RSAES-OAEP' which should also be the default and is corresponding with OpenSSL::PKey::RSA::PKCS1_OAEP_PADDING in Ruby
-    const encrypted = publicKey.encrypt(secret, 'RSAES-OAEP');
+    const encrypted = publicKey.encrypt(nonce + ':' + secret, 'RSAES-OAEP');
 
     // Convert the encrypted message to a Base64 string
     return forge.util.encode64(encrypted);

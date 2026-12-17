@@ -56,7 +56,7 @@ class ApplicationController < ActionController::Base
   end
 
   @@METHODS_WITHOUT_DB_CONNECTION = {
-    env: [:index, :get_tnsnames_content, :set_locale, :set_database_by_params, :set_database_by_id],
+    env: [:index, :get_browser_nonce, :get_tnsnames_content, :set_locale, :set_database_by_params, :set_database_by_id],
     admin: [ :browser_tab_ids, :client_info_detail, :client_info_store_sizes, :connection_pool, :ip_info, :show_usage_history, :usage_detail_sum, :usage_single_record],
     panorama_sampler: [:monitor_sampler_status]
   }
