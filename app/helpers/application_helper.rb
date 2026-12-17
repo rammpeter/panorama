@@ -807,6 +807,15 @@ module ApplicationHelper
   end # get_sql_shorttext_by_sql_id
 
   # Ausliefern des client-Keys
+  # Options for all cookies set by Panorama
+  # The cookies are marked as secure if the request came by HTTPS (also via reverse proxy with X-Forwarded-Proto),
+  # so the browser never sends them unencrypted by HTTP later. Over plain HTTP the cookies remain usable.
+  # @param options [Hash] cookie options like value and expires
+  # @return [Hash] the options extended by httponly and secure
+  def secure_cookie_options(options)
+    options.merge(httponly: true, secure: request.ssl?)
+  end
+
   def get_decrypted_client_key
     if !defined?(@buffered_client_key) || @buffered_client_key.nil?
       return nil if cookies[:client_key].nil? && cookies[:client_salt].nil?  # Connect vom Job oder monitor

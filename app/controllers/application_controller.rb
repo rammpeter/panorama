@@ -21,6 +21,7 @@ class ApplicationController < ActionController::Base
     request.content_security_policy_nonce
   end
 
+  before_action :set_session_cookie_secure
   before_action :begin_request # , :except -Liste wird direkt in begin_request gehandelt
   after_action  :after_request
 
@@ -60,6 +61,12 @@ class ApplicationController < ActionController::Base
     admin: [ :browser_tab_ids, :client_info_detail, :client_info_store_sizes, :connection_pool, :ip_info, :show_usage_history, :usage_detail_sum, :usage_single_record],
     panorama_sampler: [:monitor_sampler_status]
   }
+
+  # Mark the session cookie as secure if the request came by HTTPS, like secure_cookie_options for the other cookies
+  # The session options are request specific, so plain HTTP remains usable
+  def set_session_cookie_secure
+    request.session_options[:secure] = true if request.ssl?
+  end
 
   # Ausführung vor jeden Request
   def begin_request

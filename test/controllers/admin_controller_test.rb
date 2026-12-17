@@ -72,6 +72,17 @@ class AdminControllerTest < ActionDispatch::IntegrationTest
     assert_response :success, log_on_failure('Logout from admin')
   end
 
+  test "admin JWT cookie is secure for HTTPS requests only" do
+    [true, false].each do |use_https|
+      https!(use_https)
+      admin_login
+      master_line = Array(response.headers['Set-Cookie']).flat_map { |h| h.split("\n") }.find { |l| l.start_with?('master=') }
+      assert master_line, 'Cookie master should be set'
+      assert_equal use_https, master_line.downcase.include?('; secure'), "HTTPS=#{use_https}: #{master_line}"
+      assert master_line.downcase.include?('; httponly'), "Cookie master should be httponly: #{master_line}"
+    end
+  end
+
   test "replayed encrypted master password is not accepted" do
     encrypted_master_password = Encryption.encrypt_browser_password(Panorama::Application.config.panorama_master_password)
     params = {format: :html, origin_controller: :admin, origin_action: :master_login, encrypted_master_password: encrypted_master_password}

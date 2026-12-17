@@ -50,7 +50,7 @@ class AdminController < ApplicationController
       register_master_password_success
       expire_time = 8.hours.from_now
       token = JWT.encode({exp: expire_time.to_i, jti: SecureRandom.uuid}, jwt_secret, 'HS256') # jti allows server side revocation at logout
-      cookies[:master] = {value: token, expires: expire_time, httponly: true}
+      cookies[:master] = secure_cookie_options(value: token, expires: expire_time)
       redirect_to url_for(controller: origin_controller,
                           action:     origin_action,
                           :params     => {browser_tab_id: @browser_tab_id },
