@@ -19,7 +19,8 @@ class PanoramaSamplerControllerTest < ActionDispatch::IntegrationTest
 
     if PanoramaSamplerConfig.get_max_id < 100
       id = PanoramaSamplerConfig.get_max_id + 1
-      PanoramaSamplerConfig.add_config_entry(@config_entry_without_id.merge( {id: id, name: "Test-Config #{id} #{rand(1000)}" }))
+      # prepare_saved_entry! encrypts the password like save_config does, add_config_entry stores the password as given
+      PanoramaSamplerConfig.add_config_entry(PanoramaSamplerConfig.prepare_saved_entry!(@config_entry_without_id.merge( {id: id, name: "Test-Config #{id} #{rand(1000)}" })))
     end
   end
 
