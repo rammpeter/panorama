@@ -33,8 +33,9 @@ module EnvHelper
     if cookies[:client_key]
       begin
         # Test client_key-Cookie for possible decryption
-        client_key, legacy = Encryption.decrypt_value_with_legacy_info(cookies[:client_key], cookies[:client_salt])
-        cookies[:client_key] = Encryption.encrypt_value(client_key, cookies[:client_salt]) if legacy # encrypt again with the current key, timeout is set below
+        # No fallback to the legacy key here: the legacy key would consist only of the client_salt from the unsigned cookie,
+        # so the client could forge any client_key. Cookies with legacy encryption are discarded and a new client_key is created.
+        Encryption.decrypt_value(cookies[:client_key], cookies[:client_salt])
       # Discard the cookies only if they are really not decryptable, not for technical errors (e.g. ArgumentError from OpenSSL),
       # otherwise the client loses its client_key and all its stored data like saved logins
       rescue ActiveSupport::MessageEncryptor::InvalidMessage, ActiveSupport::MessageVerifier::InvalidSignature => e
@@ -53,7 +54,7 @@ module EnvHelper
       loop_count = 0
       while loop_count < MAX_NEW_KEY_TRIES
         loop_count = loop_count + 1
-        new_client_key = rand(10000000)
+        new_client_key = SecureRandom.hex(32)                                  # 256 bit random, not guessable
         unless ClientInfoStore.exist?(new_client_key) # Dieser Key wurde noch nie genutzt
           # Salt immer mit belegen bei Vergabe des client_key, da es genutzt wird zur Verschlüsselung des Client_Key im cookie
           cookies[:client_salt] = {:value => SecureRandom.random_number(2**256), :expires => 1.year.from_now, httponly: true} # Lokaler Schlüsselbestandteil im Browser-Cookie des Clients, der mit genutzt wird zur Verschlüsselung der auf Server gespeicherten Login-Daten

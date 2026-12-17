@@ -783,7 +783,7 @@ module ApplicationHelper
       @buffered_client_key = Encryption.decrypt_value(cookies[:client_key], cookies[:client_salt])      # wirft ActiveSupport::MessageVerifier::InvalidSignature wenn cookies[:client_key] == nil
     end
     @buffered_client_key
-  rescue ActiveSupport::MessageVerifier::InvalidSignature => e
+  rescue ActiveSupport::MessageEncryptor::InvalidMessage, ActiveSupport::MessageVerifier::InvalidSignature => e
     Rails.logger.error('ApplicationHelper.get_decrypted_client_key') { "Exception '#{e.message}' raised while decrypting cookies[:client_key] (#{cookies[:client_key]})" }
     #ExceptionHelper.log_exception_backtrace(e, 20)
     if cookies[:client_key].nil?

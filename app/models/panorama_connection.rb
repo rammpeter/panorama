@@ -1090,7 +1090,8 @@ class PanoramaConnection
 
   def self.get_decrypted_password
     config = ThreadLocalStorage.connect_info!
-    decrypted_password = Encryption.decrypt_value(config[:password], config[:client_salt])
+    # Legacy encrypted passwords from saved logins are still accepted, a forged value would only contain the client's own password
+    decrypted_password = Encryption.decrypt_value(config[:password], config[:client_salt], allow_legacy: true)
     raise "PanoramaConnection.get_decrypted_password: Result = nil after decryption" if decrypted_password.nil?
     decrypted_password
   rescue Exception => e

@@ -27,13 +27,22 @@ class Encryption
   end
 
   # Client specific decryption of value,  part of the key is located client specific as encrypted cookie in the browser of the client
-  # Values encrypted with the legacy key are also decrypted
+  # @param encrypted_value [String] the value encrypted by encrypt_value
+  # @param salt [String, Integer] client salt from cookie or Panorama master password
+  # @param allow_legacy [Boolean] decrypt also values encrypted with the legacy key.
+  #   Never allow this for values that must not be forgeable by the client (like the client_key cookie),
+  #   because the legacy key consists only of the salt if the salt has 32 or more characters (like the client_salt cookie)
   # @return [Object] the decrypted value
-  def self.decrypt_value(encrypted_value, salt)
-    decrypt_value_with_legacy_info(encrypted_value, salt)[0]
+  def self.decrypt_value(encrypted_value, salt, allow_legacy: false)
+    if allow_legacy
+      decrypt_value_with_legacy_info(encrypted_value, salt)[0]
+    else
+      ActiveSupport::MessageEncryptor.new(encryption_key(salt)).decrypt_and_verify(encrypted_value)
+    end
   end
 
   # Decrypt the value and tell if it was encrypted with the legacy key and should be encrypted again with encrypt_value
+  # Use only if the salt is not controlled by the client (e.g. Panorama master password) or if a forged value does not harm
   # @return [Array] [decrypted value, true if encrypted with legacy key]
   def self.decrypt_value_with_legacy_info(encrypted_value, salt)
     begin

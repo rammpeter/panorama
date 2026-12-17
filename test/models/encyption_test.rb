@@ -17,7 +17,8 @@ class EncryptionTest < ActiveSupport::TestCase
       legacy_key = "#{salt}#{Panorama::Application.config.secret_key_base}".byteslice(0, 32)
       legacy_encrypted = ActiveSupport::MessageEncryptor.new(legacy_key).encrypt_and_sign(value)
       assert_equal [value, true], Encryption.decrypt_value_with_legacy_info(legacy_encrypted, salt), "Legacy decryption for salt #{salt}"
-      assert_equal value, Encryption.decrypt_value(legacy_encrypted, salt)
+      assert_equal value, Encryption.decrypt_value(legacy_encrypted, salt, allow_legacy: true)
+      assert_raises(ActiveSupport::MessageEncryptor::InvalidMessage) { Encryption.decrypt_value(legacy_encrypted, salt) }
       assert Encryption.legacy_encrypted?(legacy_encrypted, salt)
 
       encrypted = Encryption.encrypt_value(value, salt)
