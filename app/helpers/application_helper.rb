@@ -809,13 +809,12 @@ module ApplicationHelper
   # Ausliefern des client-Keys
   def get_decrypted_client_key
     if !defined?(@buffered_client_key) || @buffered_client_key.nil?
-#      Rails.logger.debug "get_decrypted_client_key: client_key = #{cookies[:client_key]} client_salt = #{cookies[:client_salt]}"
       return nil if cookies[:client_key].nil? && cookies[:client_salt].nil?  # Connect vom Job oder monitor
-      @buffered_client_key = Encryption.decrypt_value(cookies[:client_key], cookies[:client_salt])      # wirft ActiveSupport::MessageVerifier::InvalidSignature wenn cookies[:client_key] == nil
+      @buffered_client_key = Encryption.decrypt_value(cookies[:client_key], cookies[:client_salt])      # raises InvalidMessage or InvalidSignature if not decryptable
     end
     @buffered_client_key
   rescue ActiveSupport::MessageEncryptor::InvalidMessage, ActiveSupport::MessageVerifier::InvalidSignature => e
-    Rails.logger.error('ApplicationHelper.get_decrypted_client_key') { "Exception '#{e.message}' raised while decrypting cookies[:client_key] (#{cookies[:client_key]})" }
+    Rails.logger.error('ApplicationHelper.get_decrypted_client_key') { "#{e.class} '#{e.message}' raised while decrypting cookies[:client_key]" } # Don't log the cookie value
     #ExceptionHelper.log_exception_backtrace(e, 20)
     if cookies[:client_key].nil?
       raise("Your browser does not allow cookies for this URL!\nPlease enable usage of browser cookies for this URL and reload the page.")
