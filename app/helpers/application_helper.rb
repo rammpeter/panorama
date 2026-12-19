@@ -810,10 +810,13 @@ module ApplicationHelper
   # Options for all cookies set by Panorama
   # The cookies are marked as secure if the request came by HTTPS (also via reverse proxy with X-Forwarded-Proto),
   # so the browser never sends them unencrypted by HTTP later. Over plain HTTP the cookies remain usable.
+  # Without a request (e.g. in tests calling initialize_client_key_cookie directly) secure is not set.
   # @param options [Hash] cookie options like value and expires
   # @return [Hash] the options extended by httponly and secure
   def secure_cookie_options(options)
-    options.merge(httponly: true, secure: request.ssl?)
+    options = options.merge(httponly: true)
+    options[:secure] = request.ssl? if defined?(request) && !request.nil?
+    options
   end
 
   def get_decrypted_client_key
