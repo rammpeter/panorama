@@ -10,8 +10,24 @@
 # create container with tnsnames.ora from host and timezone set
 # > docker run --name panorama -p 8080:8080 -v $TNS_ADMIN/tnsnames.ora:/etc/tnsnames.ora -e TNS_ADMIN=/etc -e TZ="Europe/Berlin" -d rammpeter/panorama:latest
 
-# STAGE 2: App build
-FROM docker.io/eclipse-temurin:25 AS build_stage
+# STAGE 1: App build and creation of a stripped Java runtime with jlink, based on the full JDK
+FROM docker.io/eclipse-temurin:27 AS build_stage
+
+# Java modules needed by JRuby, Rails, jruby-openssl and the Oracle JDBC driver, extend this list if a module is missing at runtime
+# jdk.jcmd is not needed at runtime but allows diagnostics with jcmd, jstack etc. inside the container
+# all modules = java.base,java.desktop,java.instrument,java.logging,java.management,java.management.rmi,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.charsets,jdk.crypto.cryptoki,jdk.localedata,jdk.jfr,jdk.management,jdk.management.jfr,jdk.naming.dns,jdk.net,jdk.security.auth,jdk.security.jgss,jdk.unsupported,jdk.zipfs,jdk.jcmd
+# Modules removed from list: java.desktop
+ARG JAVA_MODULES=java.base,java.instrument,java.logging,java.management,java.management.rmi,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.charsets,jdk.crypto.cryptoki,jdk.localedata,jdk.jfr,jdk.management,jdk.management.jfr,jdk.naming.dns,jdk.net,jdk.security.auth,jdk.security.jgss,jdk.unsupported,jdk.zipfs,jdk.jcmd
+
+RUN  echo "### create stripped Java runtime with jlink" && \
+     jlink --add-modules $JAVA_MODULES \
+           --strip-debug \
+           --no-man-pages \
+           --no-header-files \
+           --compress=zip-6 \
+           --output /opt/java/jre && \
+     /opt/java/jre/bin/java --list-modules && \
+     du -sh /opt/java/jre
 
 ENV BACKEND_SRC_PATH=.
 ARG JRUBY_VERSION
@@ -66,29 +82,47 @@ RUN  rm -rf $HOME/.bundle/cache && \
      rm -f *.war                && \
      rm -f Panorama.log         && \
      rm -f Usage.log            && \
-     rm -rf tmp/*               && \
+     rm -rf lib/ojdbc11.jar     && \
      rm -rf log/*               && \
-     rm -rf test/*
+     rm -rf tmp/*               && \
+     rm -rf test/*              && \
+     rm -rf wiki
 
-# FROM scratch
-FROM docker.io/eclipse-temurin:25-jre
+# Remove the directories of the gems listed in excluded_gems.txt, like the jarbler build does for Panorama.jar
+# Same parsing as in Gemfile and config/jarble.rb: lines are "name" or "name, version", empty lines and comments are ignored
+# The gemspecs remain, so Bundler still finds all gems of Gemfile.lock, the gems are declared "require: false" in Gemfile
+RUN  echo "### remove gems listed in excluded_gems.txt" && \
+     grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' excluded_gems.txt | cut -d, -f1 | sed 's/[[:space:]]//g' | \
+     while read -r name; do \
+       for dir in vendor/bundle/jruby/*/gems/${name}-[0-9]*; do \
+         if [ -d "$dir" ]; then echo "removing $dir"; rm -rf "$dir"; fi; \
+       done; \
+     done
+
+# STAGE 2: Runtime image based on minimal Ubuntu (same release as the temurin JDK image) with the jlink-ed Java runtime
+FROM docker.io/ubuntu:26.04
 LABEL org.opencontainers.image.authors="Peter Ramm <peter@ramm-oberhermsdorf.de>"
 
 ARG JRUBY_VERSION
 # UID and GID of the user panorama that runs the application, UID 1000 is already used by user ubuntu in the base image
 ARG PANORAMA_UID=10001
 ARG PANORAMA_GID=10001
-ENV JRUBY_HOME=/opt/jruby-$JRUBY_VERSION \
+ENV JAVA_HOME=/opt/java/openjdk \
+    JRUBY_HOME=/opt/jruby-$JRUBY_VERSION \
     WORKDIR=/opt/panorama \
-    PANORAMA_VAR_HOME=/var/opt/panorama
-ENV PATH=$JRUBY_HOME/bin:$PATH
+    PANORAMA_VAR_HOME=/var/opt/panorama \
+    LANG=C.UTF-8
+ENV PATH=$JRUBY_HOME/bin:$JAVA_HOME/bin:$PATH
 
-RUN java -version && \
-    apt-get update && apt-get upgrade -y && \
+# tzdata allows setting the timezone with "docker run -e TZ=...", ca-certificates for TLS connections
+RUN apt-get update && apt-get upgrade -y && \
     apt-get install -y --no-install-recommends \
-        curl bash netbase && \
+        curl bash netbase tzdata ca-certificates && \
     apt-get autoclean && \
     rm -rf /var/lib/apt/lists/*
+
+COPY --from=build_stage /opt/java/jre $JAVA_HOME
+RUN  java -version
 
 # RUN  microdnf update && microdnf clean all
 
