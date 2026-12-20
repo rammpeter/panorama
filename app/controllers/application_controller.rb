@@ -74,7 +74,11 @@ class ApplicationController < ActionController::Base
 
     begin
       I18n.locale = get_locale(default: 'en')                                   # fuer laufende Action Sprache aktivieren
-    rescue StandardError
+    # Exception instead of StandardError, because get_decrypted_client_key raises Exception by ExceptionHelper.reraise_extended_exception
+    # if the client_key cookie is not decryptable (e.g. new secret_key_base after restart). The cookies are deleted then,
+    # so EnvController#index creates new ones in the same request instead of showing an error.
+    rescue Exception => e
+      Rails.logger.warn('ApplicationController.begin_request') { "Locale set to default 'en' after #{e.class}: #{e.message}" }
       I18n.locale = 'en'                                                        # wenn Problem bei Lesen des Cookies auftreten, dann Default verwenden
     end
 
