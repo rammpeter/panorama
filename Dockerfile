@@ -75,17 +75,17 @@ RUN  bundle install --no-cache
 
 RUN  bundle exec rake assets:precompile
 
-RUN  rm -f vendor/cache/* && \
-     rm -rf vendor/bundle/jruby/*/cache/*
-
-RUN  rm -rf $HOME/.bundle/cache && \
-     rm -f *.war                && \
-     rm -f Panorama.log         && \
-     rm -f Usage.log            && \
-     rm -rf lib/ojdbc11.jar     && \
-     rm -rf log/*               && \
-     rm -rf tmp/*               && \
-     rm -rf test/*              && \
+RUN  rm -rf $HOME/.bundle/cache    && \
+     rm -rf $JRUBY_HOME/share/ri/* && \
+     rm -f *.war                   && \
+     rm -f Panorama.log            && \
+     rm -f Usage.log               && \
+     rm -rf lib/ojdbc11.jar        && \
+     rm -rf log/*                  && \
+     rm -rf tmp/*                  && \
+     rm -rf test/*                 && \
+     rm -f vendor/cache/*          && \
+     rm -rf vendor/bundle/jruby/*/cache/* && \
      rm -rf wiki
 
 # Remove the directories of the gems listed in excluded_gems.txt, like the jarbler build does for Panorama.jar
@@ -100,8 +100,7 @@ RUN  echo "### remove gems listed in excluded_gems.txt" && \
      done
 
 # STAGE 2: Runtime image based on minimal Ubuntu (same release as the temurin JDK image) with the jlink-ed Java runtime
-FROM docker.io/ubuntu:26.04
-LABEL org.opencontainers.image.authors="Peter Ramm <peter@ramm-oberhermsdorf.de>"
+FROM docker.io/ubuntu:26.04 AS runtime_stage
 
 ARG JRUBY_VERSION
 # UID and GID of the user panorama that runs the application, UID 1000 is already used by user ubuntu in the base image
@@ -141,6 +140,23 @@ COPY --from=build_stage $WORKDIR    $WORKDIR
 RUN mkdir -p $WORKDIR/tmp $WORKDIR/log $PANORAMA_VAR_HOME && \
     chown -R panorama:0 $WORKDIR/tmp $WORKDIR/log $PANORAMA_VAR_HOME && \
     chmod -R g=u        $WORKDIR/tmp $WORKDIR/log $PANORAMA_VAR_HOME
+
+# STAGE 3: Image from scratch with the file system of stage 2 in one single layer, without the layer history of the base image
+# The metadata (ENV, WORKDIR, VOLUME, CMD etc.) is not inherited from stage 2 and must be declared again here
+FROM scratch
+LABEL org.opencontainers.image.authors="Peter Ramm <peter@ramm-oberhermsdorf.de>"
+
+ARG JRUBY_VERSION
+ENV JAVA_HOME=/opt/java/openjdk \
+    JRUBY_HOME=/opt/jruby-$JRUBY_VERSION \
+    WORKDIR=/opt/panorama \
+    PANORAMA_VAR_HOME=/var/opt/panorama \
+    LANG=C.UTF-8
+ENV PATH=$JRUBY_HOME/bin:$JAVA_HOME/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+COPY --from=runtime_stage / /
+
+WORKDIR $WORKDIR
 
 VOLUME $PANORAMA_VAR_HOME
 
