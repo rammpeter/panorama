@@ -86,7 +86,8 @@ RUN  rm -rf $HOME/.bundle/cache    && \
      rm -rf test/*                 && \
      rm -f vendor/cache/*          && \
      rm -rf vendor/bundle/jruby/*/cache/* && \
-     rm -rf wiki
+     rm -rf wiki                   && \
+     rm -rf /usr/bin/pebble
 
 # Remove the directories of the gems listed in excluded_gems.txt, like the jarbler build does for Panorama.jar
 # Same parsing as in Gemfile and config/jarble.rb: lines are "name" or "name, version", empty lines and comments are ignored
