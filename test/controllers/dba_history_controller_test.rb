@@ -12,38 +12,42 @@ class DbaHistoryControllerTest < ActionDispatch::IntegrationTest
 
     @autonomous_database =  PanoramaConnection.autonomous_database?             # No access to DB possible within test code ???
 
+    if !defined? @@sql_initial_read
+      @@sql_initial_read = true
+      @@sga_sql_id_without_history, @@hist_sql_id, @@hist_parsing_schema_name = get_hist_sql(@min_snap_id, @max_snap_id)
+    end
+  end
+
+  # @return [String,String,String] The sga_sql_id_without_history , sql id and parsing schema name of a SQL that surely exists in history and has a corresponding SQL Plan
+  def get_hist_sql(min_snap_id, max_snap_id)
     if management_pack_license == :none                                         # Fake defaults if no management pack license
-      @@sga_sql_id_without_history = '12345'
-      @@hist_sql_id                = '12345'
-      @@hist_parsing_schema_name   = 'HUGO'
+      return '12345', '12345', 'HUGO'
     else
-      if !defined? @@sql_initial_read
-        @@sql_initial_read = true
-        @@sga_sql_id_without_history = sql_select_one ["\
-        SELECT /*+ USE_NL(s ht) INDEX_RS_ASC(ht) */ s.SQL_ID
-        FROM   v$SQLArea s
-        LEFT OUTER JOIN DBA_Hist_SQLText ht ON ht.SQL_ID = s.sql_ID and ht.DBID = ?
-        WHERE ht.SQL_ID IS NULL
-        AND    RowNum < 2
-      ", get_dbid]
-        raise "No SQL-ID found in SGA" if @@sga_sql_id_without_history.nil?
+      sga_sql_id_without_history = sql_select_one ["\
+      SELECT /*+ USE_NL(s ht) INDEX_RS_ASC(ht) */ s.SQL_ID
+      FROM   v$SQLArea s
+      LEFT OUTER JOIN DBA_Hist_SQLText ht ON ht.SQL_ID = s.sql_ID and ht.DBID = ?
+      WHERE ht.SQL_ID IS NULL
+      AND    RowNum < 2
+    ", get_dbid]
+      raise "No SQL-ID found in SGA" if sga_sql_id_without_history.nil?
 
-        # Find a SQL_ID that surely exists in History and has a corresponding SQL Plan
-        sql_row = sql_select_first_row ["SELECT MAX(SQL_ID)              KEEP (DENSE_RANK LAST ORDER BY Occurs) SQL_ID,
-                                             MAX(Parsing_Schema_Name) KEEP (DENSE_RANK LAST ORDER BY Occurs) Parsing_Schema_Name
-                                      FROM   (
-                                              SELECT s.SQL_ID, s.Parsing_Schema_Name, COUNT(*) Occurs
-                                              FROM   DBA_Hist_SQLStat s
-                                              /* Ensure existence in SQL Plan */
-                                              JOIN   DBA_Hist_SQL_Plan p ON p.DBID = s.DBID AND p.SQL_ID = s.SQL_ID AND p.Plan_Hash_Value = s.Plan_Hash_Value AND p.ID = 1
-                                              WHERE  s.Snap_ID BETWEEN ? AND ?
-                                              GROUP BY s.SQL_ID, s.Parsing_Schema_Name
-                                             )
-                                     ", @min_snap_id, @max_snap_id]
+      # Find a SQL_ID that surely exists in History and has a corresponding SQL Plan
+      sql_row = sql_select_first_row ["SELECT MAX(SQL_ID)              KEEP (DENSE_RANK LAST ORDER BY Occurs) SQL_ID,
+                                              MAX(Parsing_Schema_Name) KEEP (DENSE_RANK LAST ORDER BY Occurs) Parsing_Schema_Name
+                                       FROM   (
+                                               SELECT s.SQL_ID, s.Parsing_Schema_Name, COUNT(*) Occurs
+                                               FROM   DBA_Hist_SQLStat s
+                                               /* Ensure existence in SQL Plan */
+                                               JOIN   DBA_Hist_SQL_Plan p ON p.DBID = s.DBID AND p.SQL_ID = s.SQL_ID AND p.Plan_Hash_Value = s.Plan_Hash_Value AND p.ID = 1
+                                               WHERE  s.Snap_ID BETWEEN ? AND ?
+                                               GROUP BY s.SQL_ID, s.Parsing_Schema_Name
+                                              )
+                                      ", @min_snap_id, @max_snap_id]
 
-        @@hist_sql_id = sql_row.sql_id
-        @@hist_parsing_schema_name = sql_row.parsing_schema_name
-      end
+      hist_sql_id = sql_row.sql_id
+      hist_parsing_schema_name = sql_row.parsing_schema_name
+      return sga_sql_id_without_history, hist_sql_id, hist_parsing_schema_name
     end
   end
 
@@ -109,7 +113,9 @@ class DbaHistoryControllerTest < ActionDispatch::IntegrationTest
     if @@hist_sql_id.nil?                                                        # 18c XE does not sample DBA_HIST_SQLSTAT during AWR-snapshots
       Rails.logger.info("DbaHistoryControllerTest.list_sql_historic_execution_plan") { 'DBA_Hist_SQLStat is empty, function not testable. This is the case for 18.4.0-XE' }
     else
-      post '/dba_history/list_sql_historic_execution_plan', :params => {:format=>:html, :sql_id=>@@hist_sql_id, :instance=>PanoramaConnection.instance_number, :parsing_schema_name=>@@hist_parsing_schema_name,
+      # Don't use @@hist_sql_id here, because it is set only once during the first test run and the execution plan may have been aged out of the history in the meantime. Therefore get a new SQL_ID from history for each test run.
+      sga_sql_id_without_history, hist_sql_id, hist_parsing_schema_name = get_hist_sql(@min_snap_id, @max_snap_id)
+      post '/dba_history/list_sql_historic_execution_plan', :params => {:format=>:html, :sql_id=>hist_sql_id, :instance=>PanoramaConnection.instance_number, :parsing_schema_name=>hist_parsing_schema_name,
                                                                         :min_snap_id=>@min_snap_id, :max_snap_id=>@max_snap_id, :time_selection_start =>@time_selection_start, :time_selection_end =>@time_selection_end, :update_area=>:hugo }
       assert_response management_pack_license == :none ? :error : :success
     end
