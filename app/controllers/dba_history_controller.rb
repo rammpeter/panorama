@@ -696,8 +696,8 @@ class DbaHistoryController < ApplicationController
                                     JOIN   DBA_Hist_SQL_Plan p ON p.DBID = s.DBID AND p.SQL_ID = s.SQL_ID AND p.Plan_Hash_Value = s.Plan_Hash_Value AND p.ID = 1   /* first record of plan,  count only real execution plans */
                                     WHERE  s.DBID = ?
                                     AND    s.SQL_ID = ?
-                                    AND    ss.End_Interval_time+#{client_tz_offset_days}   > TO_TIMESTAMP(?, '#{sql_datetime_mask(@time_selection_start)}')
-                                    AND    ss.Begin_Interval_time+#{client_tz_offset_days} < TO_TIMESTAMP(?, '#{sql_datetime_mask(@time_selection_end)}')
+                                    AND    ss.End_Interval_time+#{client_tz_offset_days}   >= TO_TIMESTAMP(?, '#{sql_datetime_mask(@time_selection_start)}')
+                                    AND    ss.Begin_Interval_time+#{client_tz_offset_days} <= TO_TIMESTAMP(?, '#{sql_datetime_mask(@time_selection_end)}')
                                     #{where_stmt}
                                     GROUP BY s.Plan_Hash_Value, s.DBID, s.Parsing_Schema_Name
                                     ORDER BY MIN(ss.Begin_Interval_Time)

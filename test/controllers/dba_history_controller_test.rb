@@ -8,7 +8,7 @@ class DbaHistoryControllerTest < ActionDispatch::IntegrationTest
     #@routes = Engine.routes         # Suppress routing error if only routes for dummy application are active
     set_session_test_db_context
 
-    initialize_min_max_snap_id_and_times
+    initialize_min_max_snap_id_and_times(:seconds)
 
     @autonomous_database =  PanoramaConnection.autonomous_database?             # No access to DB possible within test code ???
 
