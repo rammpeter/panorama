@@ -22,4 +22,38 @@ class ApplicationControllerTest < ActionDispatch::IntegrationTest
       assert_response :error
     end
   end
+
+  # Reflected XSS: parameters must not break out of the JS string in exec_in_blank_tab / create_blank_tab
+  test "exec_in_blank_tab and create_blank_tab escape parameters" do
+    set_session_test_db_context
+    evil = "';alert(1);'"                                                       # passes check_params_4_vulnerability
+    target = { blank_controller: 'dba_sga', blank_action: 'report_sql', sql_id: evil }
+
+    get '/application/exec_in_blank_tab', params: target.merge(format: :html)
+    assert_response :success
+    assert_no_match(/';alert\(1\)/, @response.body)
+    assert_match(/window\.location\.href="\/dba_sga\/report_sql\?/, @response.body)
+    assert @response.body.include?(CGI.escape(evil)), 'Parameter should be URL-encoded'
+
+    post '/application/create_blank_tab', params: target.merge(format: :js), xhr: true
+    assert_response :success
+    assert_no_match(/';alert\(1\)/, @response.body)
+    assert_match(/window\.open\("\/application\/exec_in_blank_tab\?/, @response.body)
+  end
+
+  test "exec_in_blank_tab and create_blank_tab accept only whitelisted targets" do
+    set_session_test_db_context
+    [
+      { blank_controller: 'dba',         blank_action: 'list_sessions' },        # controller not in whitelist
+      { blank_controller: 'dba_history', blank_action: 'report_sql' },           # action not allowed for controller
+      { blank_controller: 'dba_sga' },                                           # action missing
+      { blank_action:     'report_sql' },                                        # controller missing
+    ].each do |target|
+      get '/application/exec_in_blank_tab', params: target.merge(format: :html)
+      assert_response :error, "exec_in_blank_tab should reject #{target}"
+
+      post '/application/create_blank_tab', params: target.merge(format: :js), xhr: true
+      assert_response :error, "create_blank_tab should reject #{target}"
+    end
+  end
 end

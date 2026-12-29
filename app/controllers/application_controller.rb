@@ -140,22 +140,27 @@ class ApplicationController < ActionController::Base
     PanoramaConnection.release_connection # Free DB connection
   end
 
+  # Allowed targets for create_blank_tab / exec_in_blank_tab: blank_controller => [blank_action, ...]
+  BLANK_TAB_TARGETS = {
+    'dba_history' => %w[list_ash_global_report_html list_ash_report_html list_awr_global_report_html list_awr_report_html
+                        list_awr_sql_monitor_report_html list_awr_sql_report_html list_performance_hub_report],
+    'dba_sga'     => %w[report_sql],
+  }.freeze
+
   # Create a new tab at browser and execute the action defined by params
   # :blank_controller, :blank_action
   def create_blank_tab
-    url = "/application/exec_in_blank_tab?"
-    url << params.to_unsafe_h.map { |k, v| "#{k}=#{v}" }.join("&")
+    validate_blank_tab_target
+    url = "/application/exec_in_blank_tab?#{blank_tab_query}"
     respond_to do |format|
-      format.js {render :js => "window.open('#{url}', '_blank');" }
+      format.js {render :js => "window.open(#{url.to_json}, '_blank');" }   # to_json escapes quotes, backslash, <, > and &
     end
   end
 
   # Load the initial html content in a new tab
   def exec_in_blank_tab
-    controller = prepare_param :blank_controller
-    action     = prepare_param :blank_action
-    url = "/#{controller}/#{action}?"
-    url << params.to_unsafe_h.map { |k, v| "#{k}=#{v}" }.join("&")
+    controller, action = validate_blank_tab_target
+    url = "/#{controller}/#{action}?#{blank_tab_query}"
 
     html = "\
 <html>
@@ -174,7 +179,7 @@ class ApplicationController < ActionController::Base
 
       window.onload = function() {
         isOracleReachable().then(ok => {
-          window.location.href='#{url}'+'&download_oracle_com_reachable='+ok;
+          window.location.href=#{url.to_json}+'&download_oracle_com_reachable='+ok;
         });
       }
     </script>
@@ -204,6 +209,20 @@ class ApplicationController < ActionController::Base
 
   ####################################### only protected and private methods from here #####################################
   protected
+
+  # Check blank_controller and blank_action against BLANK_TAB_TARGETS
+  # @return [Array<String>] controller and action
+  def validate_blank_tab_target
+    controller = prepare_param :blank_controller, whitelist: BLANK_TAB_TARGETS.keys
+    action     = prepare_param :blank_action,     whitelist: BLANK_TAB_TARGETS[controller] || []
+    raise 'Parameters blank_controller and blank_action are required' if controller.nil? || action.nil?
+    [controller, action]
+  end
+
+  # URL-encoded query string with all request parameters except routing parameters
+  def blank_tab_query
+    params.to_unsafe_h.except('controller', 'action').to_query
+  end
 
   # Ausgabe der Meldungen einer Exception
   def alert_exception(exception, header = '')
