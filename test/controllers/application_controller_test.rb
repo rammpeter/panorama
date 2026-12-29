@@ -56,4 +56,29 @@ class ApplicationControllerTest < ActionDispatch::IntegrationTest
       assert_response :error, "create_blank_tab should reject #{target}"
     end
   end
+
+  # Fetch Metadata check in ApplicationController#reject_cross_site_request
+  test "cross-site requests are rejected except for entry points" do
+    %w[cross-site same-site].each do |fetch_site|
+      headers = { 'Sec-Fetch-Site' => fetch_site }
+      get  '/env/list_diag_info',      headers: headers
+      assert_response :forbidden, "GET with Sec-Fetch-Site=#{fetch_site}"
+      post '/env/get_browser_nonce',   headers: headers
+      assert_response :forbidden, "POST with Sec-Fetch-Site=#{fetch_site}"
+      get  '/application/exec_in_blank_tab', params: { blank_controller: 'dba_sga', blank_action: 'report_sql' }, headers: headers
+      assert_response :forbidden, "exec_in_blank_tab with Sec-Fetch-Site=#{fetch_site}"
+
+      get '/', headers: headers                                                 # entry point by link from other site remains possible
+      assert_response :success, "Root with Sec-Fetch-Site=#{fetch_site}"
+      get '/env/index', headers: headers
+      assert_response :success, "env/index with Sec-Fetch-Site=#{fetch_site}"
+    end
+  end
+
+  test "same-origin, user initiated and requests without Fetch Metadata are not affected" do
+    [{ 'Sec-Fetch-Site' => 'same-origin' }, { 'Sec-Fetch-Site' => 'none' }, {}].each do |headers|
+      post '/env/get_browser_nonce', headers: headers
+      assert_response :success, "POST with headers #{headers}"
+    end
+  end
 end

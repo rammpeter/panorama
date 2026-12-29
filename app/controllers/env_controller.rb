@@ -870,13 +870,13 @@ public
   # reachable by GET, otherwise it could be triggered by a crafted link from a foreign site.
   # All of them are called by ajax_html / ajax_form from the GUI, which use POST.
   POST_ONLY_ACTIONS = {
-    'addition'          => %w[exec_worksheet_sql explain_worksheet_sql remember_binds_for_next_usage remember_last_executed_sql_id],
+    'addition'          => %w[exec_worksheet_sql explain_worksheet_sql],
     'admin'             => %w[admin_logon admin_logout set_log_level],
     'dba'               => %w[optimizer_parse_trace],
     'dba_sga'           => %w[create_profile_from_sql_tuning_advisor_task drop_sql_tuning_advisor_task run_sql_tuning_advisor],
     'dragnet'           => %w[add_personal_selection drop_personal_selection],
-    'env'               => %w[get_browser_nonce init_management_pack_license remember_client_setting set_database set_database_by_id set_database_by_params
-                              set_dbid set_locale set_management_pack_license set_panorama_sampler_schema write_connection_to_last_logins],
+    'env'               => %w[choose_managent_pack_license get_browser_nonce remember_client_setting set_database set_database_by_id set_database_by_params
+                              set_dbid set_locale set_management_pack_license set_panorama_sampler_schema],
     'panorama_sampler'  => %w[clear_config_error delete_config import_config save_config store_config],
   }.freeze
 

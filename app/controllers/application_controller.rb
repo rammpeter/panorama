@@ -21,6 +21,13 @@ class ApplicationController < ActionController::Base
     request.content_security_policy_nonce
   end
 
+  # Actions that may be requested from foreign sites, e.g. by a link or bookmark in another web page.
+  # All other actions are rejected for cross-site requests by reject_cross_site_request.
+  CROSS_SITE_ENTRY_POINTS = {
+    'env' => %w[index],
+  }.freeze
+
+  prepend_before_action :reject_cross_site_request                              # first filter, before DB connect etc.
   before_action :set_session_cookie_secure
   before_action :begin_request # , :except -Liste wird direkt in begin_request gehandelt
   after_action  :after_request
@@ -209,6 +216,21 @@ class ApplicationController < ActionController::Base
 
   ####################################### only protected and private methods from here #####################################
   protected
+
+  # Reject requests initiated by a foreign site, e.g. by a crafted link or form (CSRF, reflected XSS).
+  # Uses the Fetch Metadata request header Sec-Fetch-Site set by the browser:
+  #   same-origin:  request from a Panorama page
+  #   none:         user typed URL, bookmark etc.
+  #   same-site / cross-site: request from another page, rejected except for CROSS_SITE_ENTRY_POINTS
+  # Requests without this header (older browsers, non-browser clients, plain HTTP where browsers don't send it) are not affected.
+  def reject_cross_site_request
+    fetch_site = request.headers['Sec-Fetch-Site']
+    return if fetch_site.nil? || %w[same-origin none].include?(fetch_site)
+    return if CROSS_SITE_ENTRY_POINTS[controller_name]&.include?(action_name)
+
+    Rails.logger.warn('ApplicationController.reject_cross_site_request') { "Rejected #{request.method} request for #{controller_name}/#{action_name} with Sec-Fetch-Site = '#{fetch_site}' from #{request.remote_ip}, Referer = '#{request.referer}'" }
+    head :forbidden
+  end
 
   # Check blank_controller and blank_action against BLANK_TAB_TARGETS
   # @return [Array<String>] controller and action
