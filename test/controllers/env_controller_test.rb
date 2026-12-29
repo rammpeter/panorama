@@ -122,6 +122,38 @@ class EnvControllerTest <  ActionDispatch::IntegrationTest
     end
   end
 
+  # render_menu_action must not render partials which are not menu entries without own action
+  test "render_menu_action rejects other partials" do
+    [
+      %w[admin connection_pool],                                                # admin partial without admin authentication
+      %w[admin show_usage_history],
+      %w[panorama_sampler list_config],
+      %w[dba show_dashboard],                                                   # menu entry with own action, checks of action must not be bypassed
+      %w[dba ../../layouts/default],                                            # no menu entry at all
+      ['', ''],
+    ].each do |controller, action|
+      post '/env/render_menu_action', params: { format: :html, redirect_controller: controller, redirect_action: action, update_area: :hugo }
+      assert_response :error, "render_menu_action should reject #{controller}/#{action}"
+      assert_no_match(/Connection URL/, @response.body, "No content of #{controller}/#{action} expected")
+    end
+  end
+
+  # Stored XSS: last_used_menu_controller/action of any request are used to build JS in repeat_last_menu_action
+  test "repeat_last_menu_action accepts only plain identifiers" do
+    post '/env/list_options', params: { format: :html, update_area: :hugo, last_used_menu_controller: 'env', last_used_menu_action: 'list_options' }
+    assert_response :success
+    get '/env/repeat_last_menu_action', params: { format: :js }, xhr: true
+    assert_response :success
+    assert_equal 'jQuery("#menu_env_list_options").click();', @response.body
+
+    post '/env/list_options', params: { format: :html, update_area: :hugo, last_used_menu_controller: "x').click();alert(1);//", last_used_menu_action: 'a' }
+    assert_response :success
+    get '/env/repeat_last_menu_action', params: { format: :js }, xhr: true
+    assert_response :success
+    assert_no_match(/alert/, @response.body, 'Invalid identifier must not be stored and rendered')
+    assert_equal 'jQuery("#menu_env_list_options").click();', @response.body, 'Previous valid value remains'
+  end
+
   test "get_tnsnames_content with xhr: true" do
     get '/env/get_tnsnames_content',  :params => {:format=>:js, :target_object=>:database}
     assert_response :success

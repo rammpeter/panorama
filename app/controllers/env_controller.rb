@@ -708,9 +708,17 @@ Client Timezone: \"#{java.util.TimeZone.get_default.get_id}\", #{java.util.TimeZ
   end
 
   # Rendern des zugehörigen Templates, wenn zugehörige Action nicht selbst existiert
+  # Only menu entries without own action are allowed, otherwise any partial could be rendered
+  # without the checks of its action (e.g. admin authentication)
   def render_menu_action
+    redirect_controller = params[:redirect_controller].to_s
+    redirect_action     = params[:redirect_action].to_s
+    unless menu_action_renderable?(redirect_controller, redirect_action)
+      Rails.logger.error('EnvController.render_menu_action') { "Rejected rendering of '#{redirect_controller}/#{redirect_action}' which is not a menu entry without own action" }
+      raise PopupMessageException.new('The requested function is not available as menu entry.')
+    end
     # Template der eigentlichen Action rendern
-    render_internal('content_for_layout', params[:redirect_controller], params[:redirect_action])
+    render_internal('content_for_layout', redirect_controller, redirect_action)
   end
 
    def list_options
@@ -719,6 +727,27 @@ Client Timezone: \"#{java.util.TimeZone.get_default.get_id}\", #{java.util.TimeZ
    end
 
 private
+  # Controllers whose partials must never be rendered by render_menu_action, they require admin authentication by their actions
+  RENDER_MENU_ACTION_FORBIDDEN_CONTROLLERS = %w[admin panorama_sampler].freeze
+
+  # Is there a menu entry for controller/action without own action, which is therefore rendered by render_menu_action?
+  # @param [String] controller
+  # @param [String] action
+  # @return [TrueClass, FalseClass]
+  def menu_action_renderable?(controller, action)
+    return false if RENDER_MENU_ACTION_FORBIDDEN_CONTROLLERS.include?(controller)
+    menu_entry_exists = proc do |entries|
+      entries.any? do |m|
+        if m[:class] == 'menu'
+          menu_entry_exists.call(m[:content] || [])
+        else
+          m[:controller].to_s == controller && m[:action].to_s == action
+        end
+      end
+    end
+    menu_entry_exists.call(menu_content) && !controller_action_defined?(controller, action)
+  end
+
   # Schreiben der aktuellen Connection in last logins, wenn neue dabei
   def write_connection_to_last_logins
 
@@ -840,8 +869,14 @@ public
     action_name     = ClientInfoStore.read_from_browser_tab_client_info_store(get_decrypted_client_key, @browser_tab_id, :last_used_menu_action)
 
     # Suchen des div im Menü-ul und simulieren eines clicks auf den Menü-Eintrag
+    # Values may be stored before validation in begin_request was introduced, so check again
+    js = if valid_menu_identifier?(controller_name) && valid_menu_identifier?(action_name)
+           "jQuery(#{"#menu_#{controller_name}_#{action_name}".to_json}).click();"
+         else
+           ''                                                                   # nothing to repeat
+         end
     respond_to do |format|
-      format.js {render :js => "$('#menu_#{controller_name}_#{action_name}').click();"}
+      format.js {render :js => js }
     end
   end
 

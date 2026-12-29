@@ -127,16 +127,22 @@ class ApplicationController < ActionController::Base
 
     # Letzten Menü-aufruf festhalten z.B. für Hilfe
     client_info_data = {}
-    client_info_data[:last_used_menu_controller]  = params[:last_used_menu_controller]  if params[:last_used_menu_controller]
-    client_info_data[:last_used_menu_action]      = params[:last_used_menu_action]      if params[:last_used_menu_action]
+    # Controller and action are used to build JS code in EnvController#repeat_last_menu_action, so accept only plain identifiers.
+    # Both are accepted only together to not store a pair which doesn't belong together.
+    if valid_menu_identifier?(params[:last_used_menu_controller]) && valid_menu_identifier?(params[:last_used_menu_action])
+      last_used_menu_controller = params[:last_used_menu_controller]
+      last_used_menu_action     = params[:last_used_menu_action]
+    end
+    client_info_data[:last_used_menu_controller]  = last_used_menu_controller   if last_used_menu_controller
+    client_info_data[:last_used_menu_action]      = last_used_menu_action       if last_used_menu_action
     client_info_data[:last_used_menu_caption]     = params[:last_used_menu_caption]     if params[:last_used_menu_caption]
     client_info_data[:last_used_menu_hint]        = params[:last_used_menu_hint]        if params[:last_used_menu_hint]
     client_info_data[:last_request]               = Time.now                    # Time of last request, used for housekeeping
     ClientInfoStore.write_to_browser_tab_client_info_store(get_decrypted_client_key,  @browser_tab_id, client_info_data)
 
     # Protokollieren der Aufrufe in lokalem File
-    real_controller_name = params[:last_used_menu_controller] ? params[:last_used_menu_controller] : controller_name
-    real_action_name     = params[:last_used_menu_action]     ? params[:last_used_menu_action]     : action_name
+    real_controller_name = last_used_menu_controller ? last_used_menu_controller : controller_name
+    real_action_name     = last_used_menu_action     ? last_used_menu_action     : action_name
 
     UsageInfo.write_record(request, real_controller_name, real_action_name, get_current_database[:tns])
     add_statusbar_message(params[:statusbar_message]) if params[:statusbar_message]
@@ -216,6 +222,13 @@ class ApplicationController < ActionController::Base
 
   ####################################### only protected and private methods from here #####################################
   protected
+
+  # Is the value a plain identifier for controller or action name?
+  # @param [Object] value
+  # @return [TrueClass, FalseClass]
+  def valid_menu_identifier?(value)
+    value.is_a?(String) && value.match?(/\A\w+\z/)
+  end
 
   # Reject requests initiated by a foreign site, e.g. by a crafted link or form (CSRF, reflected XSS).
   # Uses the Fetch Metadata request header Sec-Fetch-Site set by the browser:
