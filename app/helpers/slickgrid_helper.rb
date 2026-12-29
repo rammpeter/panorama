@@ -28,6 +28,8 @@ module SlickgridHelper
     input
       .gsub("'", '&#39;')                                                       # ' im Text fuer html escapen für weitere Verwendung, da sonst ParseError
       .gsub("\\", '&#92;')                                                      # Escape backslash
+      .gsub('<', '\u003c')                                                     # Prevent </script> or <!-- inside JS string from breaking out of <script>-block (XSS)
+      .gsub('>', '\u003e')                                                     # Must be done after backslash escaping, JS evaluates it to the original char
   end
 
   def ecape_js_chars_without_br(input)
@@ -144,6 +146,7 @@ module SlickgridHelper
     col_index = 0
     # Berechnung von Spaltensummen
     column_options.each do |col|
+      col[:title_raw] = col[:title]                   # unescaped title for embedding in data_title via %t, escaped later together with data_title
       col[:caption] = escape_js_chars(col[:caption])  # Sonderzeichen in caption escapen
       col[:title]   = ecape_js_chars_without_br(col[:title])    # Sonderzeichen in title escapen, ausser \n, das vom tooltip so datgestellt werden kann
       col[:name]  = "col#{col_index}";   # Eindeutiger Spaltenname
@@ -338,7 +341,7 @@ module SlickgridHelper
             ExceptionHelper.reraise_extended_exception(e, "processing data_title-rule for column #{col[:caption]}")
           end
           title = my_html_escape(title, false) if title.class == String && !title.html_safe?
-          title['%t'] = col[:title].gsub('\n', "\n") if title['%t'] && col[:title]   # einbetten :title in :data_title, wenn per %t angewiesen, replace \n with real line feed before
+          title['%t'] = col[:title_raw].to_s if title['%t'] && col[:title_raw]   # einbetten :title in :data_title, wenn per %t angewiesen, raw title to avoid double JS-escaping
         end
 
         # Style ermitteln
