@@ -121,6 +121,7 @@ Application behavior is controlled by environment variables (or a config file vi
 | `PANORAMA_LOG_LEVEL` | Log verbosity |
 | `PANORAMA_VAR_HOME` | Directory for persistent data |
 | `PANORAMA_MASTER_PASSWORD` | Password for admin features |
+| `PANORAMA_TRUSTED_PROXIES` | Comma separated IPs/CIDR ranges of reverse proxies whose `X-Forwarded-For` is trusted for identifying the client (master password throttling). Unset: `X-Forwarded-For` is ignored |
 
 Version and release date are defined as constants in `config/application.rb` (`Panorama::VERSION`, `Panorama::RELEASE_DATE`).
 

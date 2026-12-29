@@ -24,20 +24,25 @@ class AdminController < ApplicationController
   end
 
   # Logon with valid master password and get JWT
-  # Failed attempts are throttled per client to slow down brute force attacks.
+  # Failed attempts are throttled per client and additionally for all clients together to slow down brute force attacks.
+  # The global throttling also catches attackers who use many different client addresses.
   # No sleep is used here because that would block a Puma thread for the whole delay
   # and allow to exhaust the thread pool with a few wrong passwords.
-  @@master_password_failures = {}                                               # remote_ip => { count: Integer, blocked_until: Time }
+  @@master_password_failures = {}                                               # client address => { count: Integer, blocked_until: Time }
+  @@master_password_global_failures = []                                        # Time of failed attempts of all clients within MASTER_PASSWORD_GLOBAL_PERIOD
+  @@master_password_global_blocked_until = Time.at(0)
   @@master_password_failures_mutex = Mutex.new
-  MASTER_PASSWORD_FREE_ATTEMPTS     = 3                                         # Number of failed attempts before the delay starts, allows mistyping without penalty
-  MASTER_PASSWORD_MAX_BLOCK_SECONDS = 300                                       # Upper limit for the exponential delay between two attempts
+  MASTER_PASSWORD_FREE_ATTEMPTS         = 3                                     # Number of failed attempts before the delay starts, allows mistyping without penalty
+  MASTER_PASSWORD_MAX_BLOCK_SECONDS     = 300                                   # Upper limit for the exponential delay between two attempts
+  MASTER_PASSWORD_GLOBAL_FREE_ATTEMPTS  = 20                                    # Number of failed attempts of all clients within MASTER_PASSWORD_GLOBAL_PERIOD before the global delay starts
+  MASTER_PASSWORD_GLOBAL_PERIOD         = 1.hour
   def admin_logon
     origin_controller = prepare_param :origin_controller
     origin_action     = prepare_param :origin_action
 
     blocked_seconds = master_password_blocked_seconds
     if blocked_seconds > 0                                                      # Reject without even looking at the password
-      Rails.logger.warn('AdminController.admin_logon') { "Throttled master password attempt from #{request.remote_ip}, blocked for further #{blocked_seconds} seconds" }
+      Rails.logger.warn('AdminController.admin_logon') { "Throttled master password attempt from #{master_password_client_address}, blocked for further #{blocked_seconds} seconds" }
       show_popup_message("Too many failed attempts to enter the master password.\nPlease wait #{blocked_seconds} seconds before trying again.")
       return
     end
@@ -291,37 +296,78 @@ class AdminController < ApplicationController
 
   private
 
+  # Address of the client for throttling of master password attempts.
+  # X-Forwarded-For is evaluated only if the request comes from a proxy configured in PANORAMA_TRUSTED_PROXIES,
+  # because any client can send this header. request.remote_ip is not used: it accepts X-Forwarded-For from every client.
+  # @return [String] IP address of the client
+  def master_password_client_address
+    trusted_proxies = Panorama::Application.config.panorama_trusted_proxy_ranges || []
+    trusted = proc do |ip|
+      trusted_proxies.any? { |range| range.include?(ip) rescue false }      # rescue for invalid addresses in X-Forwarded-For
+    end
+
+    address = request.remote_addr
+    return address unless trusted.call(address)
+
+    # Walk the chain from the nearest proxy to the client, the first address that is not a trusted proxy is the client
+    (request.forwarded_for || []).reverse_each do |ip|
+      address = ip
+      return address unless trusted.call(address)
+    end
+    address                                                                     # all entries are trusted proxies, use the most distant one
+  end
+
   # Remaining seconds the client has to wait before the next master password attempt is accepted
   # @return [Integer] 0 if the next attempt is allowed right now
   def master_password_blocked_seconds
+    client_address = master_password_client_address
     @@master_password_failures_mutex.synchronize do
-      entry = @@master_password_failures[request.remote_ip]
-      return 0 if entry.nil?
-      remaining = (entry[:blocked_until] - Time.now).ceil
-      remaining > 0 ? remaining : 0
+      now = Time.now
+      entry = @@master_password_failures[client_address]
+      client_remaining = entry.nil? ? 0 : (entry[:blocked_until] - now).ceil
+      global_remaining = (@@master_password_global_blocked_until - now).ceil
+      [client_remaining, global_remaining, 0].max
     end
   end
 
   # Remove the throttling for the client after a successful logon
   def register_master_password_success
+    client_address = master_password_client_address
     @@master_password_failures_mutex.synchronize do
-      @@master_password_failures.delete(request.remote_ip)
+      @@master_password_failures.delete(client_address)
     end
   end
 
-  # Count the failed attempt and block the client for an exponentially growing period
+  # Count the failed attempt and block the client for an exponentially growing period.
+  # If the failed attempts of all clients exceed MASTER_PASSWORD_GLOBAL_FREE_ATTEMPTS within MASTER_PASSWORD_GLOBAL_PERIOD,
+  # all clients are blocked for an exponentially growing period.
   def register_master_password_failure
+    client_address = master_password_client_address
     @@master_password_failures_mutex.synchronize do
       now = Time.now
-      # Drop outdated entries so the Hash cannot grow unlimited by requests with spoofed client addresses
+      # Drop outdated entries so the Hash cannot grow unlimited by requests with many client addresses
       @@master_password_failures.delete_if { |_ip, e| e[:blocked_until] < now - 1.hour }
 
-      entry = @@master_password_failures[request.remote_ip] || { count: 0 }
+      entry = @@master_password_failures[client_address] || { count: 0 }
       entry[:count] += 1
-      # The first attempts are not delayed at all, after that the delay doubles with every further attempt
-      delay = entry[:count] <= MASTER_PASSWORD_FREE_ATTEMPTS ? 0 : [2 ** (entry[:count] - MASTER_PASSWORD_FREE_ATTEMPTS), MASTER_PASSWORD_MAX_BLOCK_SECONDS].min
-      entry[:blocked_until] = now + delay.seconds
-      @@master_password_failures[request.remote_ip] = entry
+      entry[:blocked_until] = now + master_password_delay(entry[:count], MASTER_PASSWORD_FREE_ATTEMPTS).seconds
+      @@master_password_failures[client_address] = entry
+
+      @@master_password_global_failures.reject! { |t| t < now - MASTER_PASSWORD_GLOBAL_PERIOD }
+      @@master_password_global_failures << now
+      global_delay = master_password_delay(@@master_password_global_failures.count, MASTER_PASSWORD_GLOBAL_FREE_ATTEMPTS)
+      if global_delay > 0
+        @@master_password_global_blocked_until = now + global_delay.seconds
+        Rails.logger.warn('AdminController.register_master_password_failure') { "#{@@master_password_global_failures.count} failed master password attempts within #{MASTER_PASSWORD_GLOBAL_PERIOD.inspect}, all clients blocked for #{global_delay} seconds" }
+      end
     end
+  end
+
+  # The first attempts are not delayed at all, after that the delay doubles with every further attempt
+  # @param [Integer] count number of failed attempts
+  # @param [Integer] free_attempts number of attempts without delay
+  # @return [Integer] delay in seconds
+  def master_password_delay(count, free_attempts)
+    count <= free_attempts ? 0 : [2 ** (count - free_attempts), MASTER_PASSWORD_MAX_BLOCK_SECONDS].min
   end
 end

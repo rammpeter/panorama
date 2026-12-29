@@ -1,4 +1,5 @@
 require 'date'
+require 'ipaddr'                                                                # for PANORAMA_TRUSTED_PROXIES
 require_relative "boot"
 
 # Instead of rails/all, which loads all Rails components, we load only the necessary ones.
@@ -175,6 +176,18 @@ module Panorama
     ENV['PANORAMA_MASTER_PASSWORD'] = ENV['PANORAMA_SAMPLER_MASTER_PASSWORD']  if ENV['PANORAMA_SAMPLER_MASTER_PASSWORD'] && !ENV['PANORAMA_MASTER_PASSWORD']
 
     Panorama::Application.set_and_log_attrib_from_env(:PANORAMA_MASTER_PASSWORD, accept_empty: true)
+
+    # Reverse proxies in front of Panorama whose X-Forwarded-For header is trusted, comma separated IP addresses or CIDR ranges.
+    # Used to identify the client e.g. for throttling of master password attempts.
+    # If not set, X-Forwarded-For is ignored for that purpose because any client could send it.
+    Panorama::Application.set_and_log_attrib_from_env(:PANORAMA_TRUSTED_PROXIES, accept_empty: true)
+    config.panorama_trusted_proxy_ranges = Array(config.panorama_trusted_proxies.is_a?(String) ? config.panorama_trusted_proxies.split(',') : config.panorama_trusted_proxies)
+                                             .map { |p| p.to_s.strip }.reject(&:empty?)
+                                             .map do |p|
+                                               IPAddr.new(p)
+                                             rescue IPAddr::Error => e
+                                               raise "Invalid entry '#{p}' in PANORAMA_TRUSTED_PROXIES: #{e.message}"
+                                             end
 
     # Textdatei zur Erfassung der Panorama-Nutzung
     # Sicherstellen, dass die Datei ausserhalb der Applikation zu liegen kommt und Deployment der Applikation überlebt durch Definition von PANORAMA_VAR_HOME

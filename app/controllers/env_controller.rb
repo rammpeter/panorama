@@ -13,9 +13,9 @@ class EnvController < ApplicationController
   include MenuHelper
   include LicensingHelper
 
-  # Verhindern "ActionController::InvalidAuthenticityToken" bei erstem Aufruf der Seite und im Test
-  #protect_from_forgery :except => :index unless Rails.env.test?
-  protect_from_forgery unless Rails.env.test?
+  # CSRF protection is inherited from ApplicationController (with: :exception, checked before begin_request).
+  # Don't call protect_from_forgery here again: it would move verify_authenticity_token behind begin_request,
+  # which already decrypts and buffers the client key, and with its default strategy :null_session the request would be processed anyway.
 
   def connect_check
 
