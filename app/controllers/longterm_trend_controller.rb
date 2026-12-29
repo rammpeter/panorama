@@ -78,7 +78,7 @@ class LongtermTrendController < ApplicationController
     # Anzeige der Filterbedingungen im Caption des Diagrammes
     @filter = String.new
     @groupfilter.each do |key, value|
-      @filter << "#{groupfilter_value(key)[:name]}=\"#{value}\", " unless groupfilter_value(key)[:hide_content]
+      @filter << "#{groupfilter_value(key)[:name]}=\"#{ERB::Util.h(value)}\", " unless groupfilter_value(key)[:hide_content] # HTML-escape request content in diagram caption
     end
 
     diagram_caption = "Number of waiting sessions condensed by #{point_group} for top-10 grouped by: <b>#{@groupby}</b>, Filter: #{@filter}"

@@ -78,7 +78,7 @@ class ActiveSessionHistoryController < ApplicationController
     # Anzeige der Filterbedingungen im Caption des Diagrammes
     @filter = String.new
     @groupfilter.each do |key, value|
-      @filter << "#{groupfilter_value(key)[:name]}=\"#{value}\", " unless groupfilter_value(key)[:hide_content]
+      @filter << "#{groupfilter_value(key)[:name]}=\"#{ERB::Util.h(value)}\", " unless groupfilter_value(key)[:hide_content] # HTML-escape request content in diagram caption
     end
 
     diagram_caption = "#{t(:active_session_history_list_session_statistic_historic_timeline_header,

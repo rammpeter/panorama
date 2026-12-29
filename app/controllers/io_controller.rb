@@ -231,9 +231,9 @@ class IoController < ApplicationController
     # Anzeige der Filterbedingungen im Caption des Diagrammes
     @filter = String.new
     @groupfilter.each do |key, value|
-      @filter << "#{key}=\"#{value}\", "
+      @filter << "#{ERB::Util.h(key)}=\"#{ERB::Util.h(value)}\", "          # HTML-escape request content in diagram caption
     end
-    diagram_caption = "Timeline for #{@data_column_name}, Filter: #{@filter}"
+    diagram_caption = "Timeline for #{ERB::Util.h(@data_column_name)}, Filter: #{@filter}"
 
     plot_top_x_diagramm(:data_array     => ios,
                         :time_key_name  => "end_interval_time",
@@ -412,9 +412,9 @@ class IoController < ApplicationController
     # Anzeige der Filterbedingungen im Caption des Diagrammes
     @filter = String.new
     @groupfilter.each do |key, value|
-      @filter << "#{key}=\"#{value}\", "
+      @filter << "#{ERB::Util.h(key)}=\"#{ERB::Util.h(value)}\", "          # HTML-escape request content in diagram caption
     end
-    diagram_caption = "Timeline for #{@data_column_name}, Filter: #{@filter}"
+    diagram_caption = "Timeline for #{ERB::Util.h(@data_column_name)}, Filter: #{@filter}"
     plot_top_x_diagramm(:data_array     => ios,
                         :time_key_name  => "rounded_end_interval_time",
                         :curve_key_name => "group_value",
@@ -603,9 +603,9 @@ class IoController < ApplicationController
     # Anzeige der Filterbedingungen im Caption des Diagrammes
     @filter = String.new
     @groupfilter.each do |key, value|
-      @filter << "#{key}=\"#{value}\", "
+      @filter << "#{ERB::Util.h(key)}=\"#{ERB::Util.h(value)}\", "          # HTML-escape request content in diagram caption
     end
-    diagram_caption = "Timeline for #{@data_column_name}, Filter: #{@filter}"
+    diagram_caption = "Timeline for #{ERB::Util.h(@data_column_name)}, Filter: #{@filter}"
 
     plot_top_x_diagramm(:data_array     => ios,
                         :time_key_name  => "rounded_end_interval_time",

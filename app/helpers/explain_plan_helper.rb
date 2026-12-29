@@ -537,9 +537,10 @@ partition ID = #{rec.partition_id}"         if rec.partition_id}
     js << "              method: 'POST',\n"
     js << "              dataType: 'html',\n"
     js << "              success: function (data, status, xhr) {\n"
-    js << "                ajax_html('#{params[:update_area]}', '#{controller_name}', '#{action_name}',\n {"
-    js << "               " + params.permit!.to_h.map{|key, value| "'#{key}': `#{value.gsub('`', '\\\\`')}`"}.join(",\n")
-    js << "                });\n"
+    # Request parameters are embedded by to_json, which escapes quotes, backslash, <, > and & (prevents XSS by e.g. ${...} or </script>)
+    js << "                ajax_html(#{params[:update_area].to_s.to_json}, '#{controller_name}', '#{action_name}',\n"
+    js << "               " + params.permit!.to_h.to_json
+    js << "                );\n"
     js << "              },\n"
     js << "              url: 'env/remember_client_setting?window_width='+jQuery(window).width()+'&browser_tab_id='+browser_tab_id,\n"
     js << "              data: { 'container_key': 'additional_explain_plan_columns', 'key': '#{header}', 'value': '#{!col_setting[header]}'}\n"

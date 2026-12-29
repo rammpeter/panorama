@@ -101,7 +101,7 @@ module DiagramHelper
     output << "jQuery(function($){"
     output << "var data_array = [\n"
     graph_array.each do |g|                                             # Ausgabe mit groesstem beginnen
-      output << "  { label: '#{g[0]}',\n"
+      output << "  { label: #{g[0].to_s.to_json},\n"
       output << "    data: ["
       result_data_array.each do |s|
         output << "[#{milliSec1970(s[:timestamp])}, #{s[g[0]]}],"
@@ -131,8 +131,9 @@ module DiagramHelper
       output << "options.plotselected_handler = #{plotselected_handler};"
     end
 
-    # Use backticks for text enclosure to allow single and double quotes in text like caption
-    output << "plot_diagram('#{unique_area_id}', '#{plot_area_id}', `#{caption}`, data_array, options);"
+    # caption may contain HTML markup (e.g. <b>), content from request or DB must be HTML-escaped by the caller.
+    # to_json escapes quotes, backslash, <, > and & for the JS literal, the browser gets back the original caption
+    output << "plot_diagram('#{unique_area_id}', '#{plot_area_id}', #{caption.to_s.to_json}, data_array, options);"
 
     output << "});"
 

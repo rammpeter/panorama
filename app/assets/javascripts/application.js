@@ -120,7 +120,7 @@ function closeAllTooltips(self_tooltip){
 // copy text to clipboard, must be executed from mouse action
 // ensure that the parameter text is enclode in backticks to allow single and double quotes inside
 function copy_to_clipboard(text){
-    let copy_elem = jQuery('<textarea id="copy_to_clipboard_text_area">'+text+'</textarea>');
+    let copy_elem = jQuery('<textarea id="copy_to_clipboard_text_area"></textarea>').val(text); // val() instead of HTML concatenation, text may contain request content
 
     copy_elem.css('position', 'absolute');                                      // Ensure that current scroll position is not changed
 

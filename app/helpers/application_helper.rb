@@ -580,7 +580,7 @@ module ApplicationHelper
         :hint =>       t(:addition_copy_recall_params_hint, :default=>"Copy request parameter to clipboard which allows you to reconstruct/replay this page later\nCall menu 'Spec. additions / Execute with given parameters' and paste this info to reconstruct your page at later time."),
         :icon_class => 'cui-copy',
         show_icon_in_caption: true,
-        :action =>     "copy_to_clipboard(`#{request.parameters.except(:update_area, :browser_tab_id).to_json}`);  show_popup_message('#{t(:addition_copy_recall_params_answer, :default=>"Current request parameters are copied to clipboard.\nUse menu \"Spec. additions / Execute with given parameters\" to paste this parameters")}');"
+        :action =>     "copy_to_clipboard(#{request.parameters.except(:update_area, :browser_tab_id).to_json.to_json});  show_popup_message('#{t(:addition_copy_recall_params_answer, :default=>"Current request parameters are copied to clipboard.\nUse menu \"Spec. additions / Execute with given parameters\" to paste this parameters")}');"
     }
   end
 

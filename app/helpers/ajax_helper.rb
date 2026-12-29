@@ -80,12 +80,13 @@ module AjaxHelper
 
     output = String.new
     div_id = get_unique_area_id                                                 # Basis for DOM-IDs
-    # Use workaround for escaping backticks between Ruby and JS with own keyword
+    # items_string is passed as JSON string literal: to_json escapes quotes, backslash, <, > and &, JS gets back the exact string.
+    # A template literal would evaluate ${...} and backslash sequences of the content.
     click_func = "\
-  render_command_array_menu('#{div_id}', event, `#{items_string&.gsub('`', '-BACKTICK-')}`);
+  render_command_array_menu('#{div_id}', event, #{items_string.to_json});
   return true;
 "
-    click_func.gsub!('"') { '\&quot;' }
+    click_func.gsub!('"', '&quot;')                                             # for onclick attribute, the browser decodes it back
 
     output << "<span style=\"margin-left:5px;   \" class=\"slick-shadow\" >"
     output << "<span id=\"#{div_id}\" style=\"padding-left: 10px; padding-right: 10px; background-color: #E0E0E0; cursor: pointer; \" onclick=\"#{click_func}\">"
